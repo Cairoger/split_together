@@ -2,10 +2,16 @@ part of 'quick_meal_screen.dart';
 
 // 保留文字草稿，包括輸入到一半的小數。只有合法金額才計入交付或找零的合計。
 class _CashInputs {
-  _CashInputs(Map<String, String> drafts) {
+  _CashInputs(Map<String, String> drafts, {Map<String, int> saved = const {}}) {
     for (final entry in drafts.entries) {
       if (entry.value.trim().isEmpty) {
         errors[entry.key] = '請輸入金額。';
+        continue;
+      }
+      // 舊餐可能有超過單筆輸入上限的合法找零，保留原數字的精度。
+      final previous = saved[entry.key];
+      if (previous != null && entry.value == Money.input(previous)) {
+        amounts[entry.key] = previous;
         continue;
       }
       try {
@@ -26,6 +32,22 @@ class _CashInputs {
 }
 
 class _CashDraft {
+  _CashDraft(QuickMeal? meal)
+    : _savedChange = meal?.changeReceived ?? const {} {
+    if (meal == null) return;
+    for (final entry in meal.payments.entries) {
+      payers[entry.key] = meal.payments.length == 1
+          ? ''
+          : Money.input(entry.value);
+    }
+    for (final entry in _savedChange.entries) {
+      receivers[entry.key] = _savedChange.length == 1
+          ? ''
+          : Money.input(entry.value);
+    }
+  }
+
+  final Map<String, int> _savedChange;
   final payers = <String, String>{};
   final receivers = <String, String>{};
 
@@ -58,7 +80,7 @@ class _CashDraft {
     if (due <= 0) return _CashInputs({});
     return receivers.length == 1
         ? _CashInputs.automatic(receivers.keys.single, due)
-        : _CashInputs(receivers);
+        : _CashInputs(receivers, saved: _savedChange);
   }
 
   // 改成剛好付清或不足時，已消失的找零選項不能在稍後又被套用。

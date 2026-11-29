@@ -10,24 +10,39 @@ import 'quick_meal_result_screen.dart';
 part 'quick_meal_cash.dart';
 
 class QuickMealScreen extends StatefulWidget {
-  const QuickMealScreen({super.key});
+  const QuickMealScreen({super.key, this.originalMeal});
+
+  final QuickMeal? originalMeal;
 
   @override
   State<QuickMealScreen> createState() => _QuickMealScreenState();
 }
 
 class _QuickMealScreenState extends State<QuickMealScreen> {
-  final _draftId = newId();
-  final _createdAt = DateTime.now().toUtc();
+  late final _draftId = widget.originalMeal?.id ?? newId();
+  late final _createdAt =
+      widget.originalMeal?.createdAt ?? DateTime.now().toUtc();
+  int _nextGuestNumber = 1;
   final _attendees = <String>{};
   final _guests = <String, String>{};
   final _amount = TextEditingController();
-  final _cash = _CashDraft();
+  late final _cash = _CashDraft(widget.originalMeal);
   String? _saveError;
   String? _lastAttendeesNotice;
   bool _payerWasRemoved = false;
   bool _editedAmount = false;
   bool _saving = false;
+  bool _confirming = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final original = widget.originalMeal;
+    if (original != null) {
+      _amount.text = Money.input(original.total);
+      _attendees.addAll(original.people.keys);
+    }
+  }
 
   @override
   void dispose() {
@@ -45,19 +60,27 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       if (ids.length == friends.length) break;
     }
     ids.addAll(friends.keys);
-    final choices = {for (final id in ids) id: friends[id]!};
-    final names = {...friends.values, ..._guests.values};
-    final used = friends.values.toSet();
-    for (final guest in _guests.entries) {
-      var label = guest.value;
+    final choices = <String, String>{...?widget.originalMeal?.people};
+    final names = {...choices.values, ...friends.values, ..._guests.values};
+    final used = choices.values.toSet();
+    void addOption(String id, String name, String kind) {
+      if (choices.containsKey(id)) return;
+      var label = name;
       if (used.contains(label)) {
         var number = 1;
         do {
-          label = '${guest.value}（臨時 ${number++}）';
+          label = '$name（$kind ${number++}）';
         } while (names.contains(label) || used.contains(label));
       }
       used.add(label);
-      choices[guest.key] = label;
+      choices[id] = label;
+    }
+
+    for (final id in ids) {
+      addOption(id, friends[id]!, id == quickMealSelfId ? '本人' : '朋友');
+    }
+    for (final guest in _guests.entries) {
+      addOption(guest.key, guest.value, '臨時');
     }
     return choices;
   }
@@ -117,7 +140,10 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       if (names.isEmpty) throw const FormatException('請輸入參與者的名字。');
       setState(() {
         for (final name in names) {
-          final id = quickMealGuestId(_draftId, _guests.length + 1);
+          String id;
+          do {
+            id = quickMealGuestId(_draftId, _nextGuestNumber++);
+          } while (widget.originalMeal?.people.containsKey(id) ?? false);
           _guests[id] = name;
           _attendees.add(id);
         }
@@ -138,16 +164,75 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     );
   }
 
+  Future<bool> _confirmUpdate(QuickMeal original, QuickMeal updated) async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('確認更新這餐'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '帳單總額 ${Money.format(updated.total)} · ${updated.people.length} 人平分',
+            ),
+            if (original.recordedAsPersonalExpense &&
+                !updated.recordedAsPersonalExpense)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text('更新後沒有本人的分攤金額，這餐會從「我的支出」移除。'),
+              )
+            else if (updated.recordedAsPersonalExpense)
+              Text('我的支出 · ${Money.format(updated.selfShare)}'),
+            const SectionTitle('更新後的轉帳清單'),
+            if (updated.transfers.isEmpty) const Text('本次無須轉帳'),
+            for (final transfer in updated.transfers)
+              Text(
+                '${updated.people[transfer.fromId]} → ${updated.people[transfer.toId]}　${Money.format(transfer.amount)}',
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('返回修改'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (ModalRoute.of(dialogContext)?.isCurrent == true) {
+                Navigator.pop(dialogContext, true);
+              }
+            },
+            child: const Text('確認更新'),
+          ),
+        ],
+      ),
+    );
+    return accepted == true;
+  }
+
   Future<void> _save(QuickMeal meal) async {
-    if (_saving) return;
+    if (_saving || _confirming) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final controller = AppScope.of(context);
+    final original = widget.originalMeal;
+    if (original != null) {
+      _confirming = true;
+      final accepted = await _confirmUpdate(original, meal);
+      _confirming = false;
+      if (!mounted || !accepted) return;
+    }
     setState(() {
       _saving = true;
       _saveError = null;
     });
     try {
-      await controller.change((repo) => repo.saveQuickMeal(meal));
+      await controller.change(
+        (repo) => original == null
+            ? repo.saveQuickMeal(meal)
+            : repo.updateQuickMeal(original, meal),
+      );
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -159,7 +244,10 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       }
       return;
     }
-    if (mounted) {
+    if (!mounted) return;
+    if (original != null) {
+      Navigator.pop(context, meal);
+    } else {
       Navigator.of(context).pushReplacement<void, void>(
         MaterialPageRoute(builder: (_) => QuickMealResultScreen(meal: meal)),
       );
@@ -201,22 +289,30 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       if (attending.length < 2) '至少兩位出席者',
       if (_cash.payers.isEmpty) '至少一位付款人',
     ];
-    final preview =
-        missing.isEmpty &&
-            paid.errors.isEmpty &&
-            difference != null &&
-            difference >= 0 &&
-            change.errors.isEmpty &&
-            unassigned == 0
-        ? QuickMeal(
-            id: _draftId,
-            createdAt: _createdAt,
-            total: total!,
-            payments: paid.amounts,
-            changeReceived: change.amounts,
-            people: attending,
-          )
-        : null;
+    final original = widget.originalMeal;
+    QuickMeal? preview;
+    if (missing.isEmpty &&
+        paid.errors.isEmpty &&
+        difference != null &&
+        difference >= 0 &&
+        change.errors.isEmpty &&
+        unassigned == 0) {
+      preview = original == null
+          ? QuickMeal(
+              id: _draftId,
+              createdAt: _createdAt,
+              total: total!,
+              payments: paid.amounts,
+              changeReceived: change.amounts,
+              people: attending,
+            )
+          : original.edited(
+              total: total!,
+              payments: paid.amounts,
+              changeReceived: change.amounts,
+              people: attending,
+            );
+    }
     final submit = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -234,8 +330,14 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
           ),
         FilledButton(
           key: const ValueKey('meal-save'),
-          onPressed: preview == null || _saving ? null : () => _save(preview),
-          child: Text(_saving ? '儲存中…' : '儲存並看分帳結果'),
+          onPressed: preview == null || _saving ? null : () => _save(preview!),
+          child: Text(
+            _saving
+                ? '儲存中…'
+                : original == null
+                ? '儲存並看分帳結果'
+                : '預覽更新結果',
+          ),
         ),
       ],
     );
@@ -243,15 +345,18 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       canPop: !_saving,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('快速聚餐'),
+          title: Text(original == null ? '快速聚餐' : '編輯這餐'),
           actions: [
-            TextButton(
-              onPressed: _saving
-                  ? null
-                  : () =>
-                        openPage<void>(context, const QuickMealHistoryScreen()),
-              child: const Text('聚餐紀錄'),
-            ),
+            if (original == null)
+              TextButton(
+                onPressed: _saving
+                    ? null
+                    : () => openPage<void>(
+                        context,
+                        const QuickMealHistoryScreen(),
+                      ),
+                child: const Text('聚餐紀錄'),
+              ),
           ],
         ),
         body: LayoutBuilder(
@@ -293,8 +398,9 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         spacing: 8,
                         children: [
-                          const SectionTitle('今天有哪些人'),
-                          if (_lastAttendeesNotice == null &&
+                          SectionTitle(original == null ? '今天有哪些人' : '這餐有哪些人'),
+                          if (original == null &&
+                              _lastAttendeesNotice == null &&
                               reusableIds.isNotEmpty)
                             TextButton(
                               onPressed: _saving

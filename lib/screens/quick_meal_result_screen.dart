@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,22 +18,36 @@ class QuickMealResultScreen extends StatelessWidget {
   const QuickMealResultScreen({super.key, required this.meal});
 
   final QuickMeal meal;
-  Future<void> _copy(BuildContext context) async {
+  Future<void> _copy(BuildContext context, QuickMeal current) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await Clipboard.setData(ClipboardData(text: meal.shareText));
+      await Clipboard.setData(ClipboardData(text: current.shareText));
       messenger.showSnackBar(const SnackBar(content: Text('已複製分帳清單')));
     } catch (_) {
       messenger.showSnackBar(const SnackBar(content: Text('無法使用剪貼簿，請再試一次。')));
     }
   }
 
-  Future<void> _share(BuildContext context) async {
+  Future<void> _share(BuildContext context, QuickMeal current) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await shareMealText(meal.shareText);
+      await shareMealText(current.shareText);
     } catch (_) {
       messenger.showSnackBar(const SnackBar(content: Text('無法開啟系統分享，可先複製清單。')));
+    }
+  }
+
+  Future<void> _edit(BuildContext context, QuickMeal original) async {
+    final updated = await openPage<QuickMeal>(
+      context,
+      QuickMealScreen(originalMeal: original),
+    );
+    if (updated != null &&
+        context.mounted &&
+        !original.hasSameSettlement(updated)) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(const SnackBar(content: Text('如果已分享舊清單，請重新分享')));
     }
   }
 
@@ -40,14 +56,24 @@ class QuickMealResultScreen extends StatelessWidget {
     final savedMeal = AppScope.of(context).data.quickMeals
         .where((saved) => saved.id == meal.id)
         .firstOrNull;
-    final selfCollects = (meal.balances[quickMealSelfId] ?? 0) > 0;
+    final current = savedMeal ?? meal;
+    final selfCollects = (current.balances[quickMealSelfId] ?? 0) > 0;
     return Scaffold(
-      appBar: AppBar(title: const Text('聚餐分帳結果')),
+      appBar: AppBar(
+        title: const Text('聚餐分帳結果'),
+        actions: [
+          if (savedMeal != null)
+            TextButton(
+              onPressed: () => _edit(context, savedMeal),
+              child: const Text('編輯這餐'),
+            ),
+        ],
+      ),
       body: PageBody(
         children: [
           _PersonalSummary(
-            meal: meal,
-            onShare: selfCollects ? () => _share(context) : null,
+            meal: current,
+            onShare: selfCollects ? () => _share(context, current) : null,
           ),
           const SizedBox(height: 12),
           Wrap(
@@ -57,12 +83,12 @@ class QuickMealResultScreen extends StatelessWidget {
               if (!selfCollects)
                 OutlinedButton.icon(
                   key: const ValueKey('meal-share-list'),
-                  onPressed: () => _share(context),
+                  onPressed: () => _share(context, current),
                   icon: const Icon(Icons.share_outlined),
                   label: const Text('分享分帳清單'),
                 ),
               TextButton.icon(
-                onPressed: () => _copy(context),
+                onPressed: () => _copy(context, current),
                 icon: const Icon(Icons.copy),
                 label: const Text('複製清單'),
               ),
@@ -73,10 +99,10 @@ class QuickMealResultScreen extends StatelessWidget {
               key: ValueKey(savedMeal.id),
               meal: savedMeal,
             ),
-          MealBreakdown(meal: meal),
+          MealBreakdown(meal: current),
           const SizedBox(height: 12),
           Text(
-            _mealDate(meal.createdAt),
+            _mealDate(current.createdAt),
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
@@ -236,6 +262,11 @@ class _PersonalSummary extends StatelessWidget {
                 const Text('這是示意按鈕。自己分帳時，可從這裡選擇轉帳 App。'),
               ] else
                 _MealBankActions(
+                  key: ValueKey(
+                    jsonEncode([
+                      for (final t in outgoing) [t.toId, t.amount],
+                    ]),
+                  ),
                   recipients: {
                     for (final t in outgoing) t.toId: meal.people[t.toId]!,
                   },
@@ -257,7 +288,7 @@ class _PersonalSummary extends StatelessWidget {
 }
 
 class _MealBankActions extends StatefulWidget {
-  const _MealBankActions({required this.recipients});
+  const _MealBankActions({super.key, required this.recipients});
   final Map<String, String> recipients;
 
   @override

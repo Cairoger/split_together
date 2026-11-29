@@ -117,6 +117,45 @@ class QuickMeal {
     if (remaining != 0) throw const FormatException('找零尚未分配完畢');
   }
 
+  QuickMeal edited({
+    required int total,
+    required Map<String, String> people,
+    required Map<String, int> payments,
+    required Map<String, int> changeReceived,
+  }) {
+    final attendees = {
+      for (final person in this.people.entries)
+        if (people.containsKey(person.key)) person.key: person.value,
+      for (final person in people.entries)
+        if (!this.people.containsKey(person.key)) person.key: person.value,
+    };
+    // 舊備份的尾差可能分給另一位出席者。只有分攤條件改變才重算。
+    final keepShares =
+        total == this.total &&
+        people.length == this.people.length &&
+        people.keys.every(this.people.containsKey);
+    final updatedShares = keepShares
+        ? shares
+        : SplitService.divide(
+            total,
+            SplitMethod.equal,
+            attendees.keys.toList(),
+            const {},
+          );
+    return QuickMeal.recorded(
+      id: id,
+      createdAt: createdAt,
+      total: total,
+      people: attendees,
+      payments: payments,
+      changeReceived: changeReceived,
+      shares: updatedShares,
+      recordedAsPersonalExpense:
+          recordedAsPersonalExpense &&
+          (updatedShares[quickMealSelfId] ?? 0) > 0,
+    );
+  }
+
   QuickMeal withPersonalExpenseRecorded(bool recorded) {
     if (recorded == recordedAsPersonalExpense) return this;
     return QuickMeal.recorded(
@@ -176,18 +215,34 @@ class QuickMeal {
       '${people[id]} ${Money.format(amounts[id]!)}',
   ].join('、');
 
-  // 相同草稿可安全重送。若編號相同但內容不同，保留已儲存的原始結果。
+  bool hasSameSettlement(QuickMeal other) {
+    if (transfers.length != other.transfers.length) return false;
+    for (var i = 0; i < transfers.length; i++) {
+      final a = transfers[i];
+      final b = other.transfers[i];
+      if (a.fromId != b.fromId || a.toId != b.toId || a.amount != b.amount) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // 個人記帳是獨立操作。核對聚餐本身時比較同一份出席、分攤與現金明細。
+  bool sameContents(QuickMeal other) =>
+      id == other.id &&
+      total == other.total &&
+      createdAt.isAtSameMomentAs(other.createdAt) &&
+      people.length == other.people.length &&
+      people.keys.every(
+        (id) =>
+            people[id] == other.people[id] &&
+            shares[id] == other.shares[id] &&
+            payments[id] == other.payments[id] &&
+            changeReceived[id] == other.changeReceived[id],
+      );
+
   void verifyRetry(QuickMeal other) {
-    if (total != other.total ||
-        !createdAt.isAtSameMomentAs(other.createdAt) ||
-        people.length != other.people.length ||
-        people.keys.any(
-          (id) =>
-              people[id] != other.people[id] ||
-              shares[id] != other.shares[id] ||
-              payments[id] != other.payments[id] ||
-              changeReceived[id] != other.changeReceived[id],
-        )) {
+    if (!sameContents(other)) {
       throw const FormatException('此聚餐已儲存，請從紀錄查看');
     }
   }

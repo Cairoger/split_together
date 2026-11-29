@@ -79,6 +79,65 @@ void main() {
     expect(() => meal.changeReceived.clear(), throwsUnsupportedError);
   });
 
+  test('編輯舊餐時以身分保留姓名、排列與當時尾差，同名換人仍會重新平分', () {
+    final old = QuickMeal.recorded(
+      id: 'old',
+      createdAt: date,
+      total: 101,
+      people: const {'a': '小林', 'z': '小何'},
+      payerId: 'z',
+      shares: const {'a': 50, 'z': 51},
+    );
+    final swappedPayer = old.edited(
+      total: old.total,
+      people: const {'z': '現在的新名字', 'a': '小林'},
+      payments: {'a': old.total},
+      changeReceived: const {},
+    );
+    expect(swappedPayer.createdAt, old.createdAt);
+    expect(swappedPayer.id, old.id);
+    expect(swappedPayer.shares, old.shares);
+    expect(swappedPayer.people, old.people);
+    expect(swappedPayer.people.keys, ['a', 'z']);
+    expect(swappedPayer.transfers.single.amount, 51);
+
+    final swappedAttendee = old.edited(
+      total: old.total,
+      people: const {'a': '小林', 'y': '小何'},
+      payments: {'y': old.total},
+      changeReceived: const {},
+    );
+    expect(swappedAttendee.shares, {'a': 51, 'y': 50});
+  });
+
+  test('重新分享提醒比較實際轉帳的對象與金額，也辨識同名出席者', () {
+    final old = QuickMeal(
+      id: 'namesake',
+      createdAt: date,
+      total: 100,
+      people: const {'a': '小林', 'b': '小林'},
+      payerId: 'a',
+    );
+    final reverse = old.edited(
+      total: 100,
+      people: old.people,
+      payments: const {'b': 100},
+      changeReceived: const {},
+    );
+    expect(old.transfers.single.amount, reverse.transfers.single.amount);
+    expect(old.hasSameSettlement(reverse), isFalse);
+    final original = dinner();
+    final sameNet = original.edited(
+      total: original.total,
+      people: original.people,
+      payments: const {'A': 60000, 'B': 159600},
+      changeReceived: const {},
+    );
+    expect(original.sameContents(sameNet), isFalse);
+    expect(original.hasSameSettlement(sameNet), isTrue);
+    expect(original.hasSameSettlement(dinner(change: {'A': 400})), isFalse);
+  });
+
   test('拒絕缺少或無效的付款、交付不足、出席者以外的找零與不相符的找零合計', () {
     for (final invalid in [
       () => dinner(payments: {}),

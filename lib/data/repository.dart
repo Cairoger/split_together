@@ -21,6 +21,7 @@ abstract interface class SplitRepository {
   Future<void> renameFriend(String id, String name);
   Future<void> archiveFriend(String id);
   Future<void> saveQuickMeal(QuickMeal meal);
+  Future<void> updateQuickMeal(QuickMeal original, QuickMeal updated);
   Future<void> setQuickMealPersonalExpense(String mealId, bool recorded);
   Future<void> setBankApp(BankAppChoice? choice);
   Future<void> setFriendAccount(
@@ -97,6 +98,38 @@ FriendAccount? validateFriendAccount(String? bankCode, String? accountNumber) {
 /// Each storage implementation applies these changes to the latest committed
 /// group in one atomic operation, including checking current balances.
 abstract class LedgerRepository implements SplitRepository {
+  QuickMeal prepareQuickMealUpdate(
+    QuickMeal? saved,
+    QuickMeal original,
+    QuickMeal updated,
+  ) {
+    if (saved == null) throw const FormatException('找不到這筆聚餐紀錄');
+    if (original.id != updated.id ||
+        !original.createdAt.isAtSameMomentAs(updated.createdAt)) {
+      throw const FormatException('無法更改聚餐的編號或日期');
+    }
+    if (saved.sameContents(updated)) return saved;
+    if (!saved.sameContents(original)) {
+      throw const FormatException('這餐已被修改，請重新開啟後再編輯。');
+    }
+    final next = saved.edited(
+      total: updated.total,
+      people: updated.people,
+      payments: updated.payments,
+      changeReceived: updated.changeReceived,
+    );
+    // 防止未在確認畫面提示，就移除編輯期間才記入的個人支出。
+    if (!original.recordedAsPersonalExpense &&
+        saved.recordedAsPersonalExpense &&
+        !next.recordedAsPersonalExpense) {
+      throw const FormatException('這餐的記帳狀態已變更，請重新開啟後再編輯。');
+    }
+    if (!next.sameContents(updated)) {
+      throw const FormatException('更新內容與原紀錄的分攤或姓名不符，請重新確認。');
+    }
+    return next;
+  }
+
   Future<void> writeName(String value);
   Future<String> insertGroup(
     Ledger Function(String selfName) build, {

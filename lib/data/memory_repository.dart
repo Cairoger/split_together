@@ -103,6 +103,17 @@ class MemorySplitRepository extends LedgerRepository {
   }
 
   @override
+  Future<void> updateQuickMeal(QuickMeal original, QuickMeal updated) async {
+    final saved = _quickMeals[original.id];
+    final next = prepareQuickMealUpdate(saved, original, updated);
+    if (identical(saved, next)) return;
+    for (final id in next.people.keys.where(next.needsSavedFriend)) {
+      if (!original.people.containsKey(id)) _activeFriend(id);
+    }
+    _quickMeals[next.id] = next;
+  }
+
+  @override
   Future<void> setQuickMealPersonalExpense(String mealId, bool recorded) async {
     final meal = _quickMeals[mealId];
     if (meal == null) throw const FormatException('找不到這筆聚餐紀錄');

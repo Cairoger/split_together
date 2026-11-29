@@ -214,6 +214,34 @@ class SqliteSplitRepository extends LedgerRepository {
   }
 
   @override
+  Future<void> updateQuickMeal(QuickMeal original, QuickMeal updated) async {
+    final db = await _database;
+    await db.transaction((tx) async {
+      final saved = (await _loadQuickMeals(tx, id: original.id)).firstOrNull;
+      final next = prepareQuickMealUpdate(saved, original, updated);
+      if (identical(saved, next)) return;
+      for (final id in next.people.keys.where(next.needsSavedFriend)) {
+        if (!original.people.containsKey(id)) await _checkActiveFriend(tx, id);
+      }
+
+      final batch = tx.batch();
+      batch.update(
+        'quick_meals',
+        _quickMealAmounts(next),
+        where: 'id = ?',
+        whereArgs: [next.id],
+      );
+      batch.delete(
+        'quick_meal_people',
+        where: 'meal_id = ?',
+        whereArgs: [next.id],
+      );
+      _insertQuickMealPeople(batch, next);
+      await batch.commit(noResult: true);
+    });
+  }
+
+  @override
   Future<void> setQuickMealPersonalExpense(String mealId, bool recorded) async {
     final db = await _database;
     final updated = await db.update(
@@ -510,15 +538,23 @@ class SqliteSplitRepository extends LedgerRepository {
   }
 }
 
+_Row _quickMealAmounts(QuickMeal meal) => {
+  'total_minor': meal.total,
+  // 保留舊表必要的外鍵，實際交付與找零均從出席者明細讀取。
+  'payer_id': meal.payments.keys.first,
+  'recorded_as_personal_expense': meal.recordedAsPersonalExpense ? 1 : 0,
+};
+
 void _insertQuickMeal(Batch batch, QuickMeal meal) {
   batch.insert('quick_meals', {
     'id': meal.id,
     'created_at': meal.createdAt.microsecondsSinceEpoch,
-    'total_minor': meal.total,
-    // 保留舊表必要的外鍵；實際交付與找零均從出席者明細讀取。
-    'payer_id': meal.payments.keys.first,
-    'recorded_as_personal_expense': meal.recordedAsPersonalExpense ? 1 : 0,
+    ..._quickMealAmounts(meal),
   });
+  _insertQuickMealPeople(batch, meal);
+}
+
+void _insertQuickMealPeople(Batch batch, QuickMeal meal) {
   for (final person in meal.people.entries) {
     batch.insert('quick_meal_people', {
       'meal_id': meal.id,
