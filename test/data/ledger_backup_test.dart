@@ -121,14 +121,15 @@ void main() {
   test('白名單排除銀行欄位、末四碼及裝置設定，保留封存朋友及同名不同 ID', () async {
     final bytes = await backup.encode();
     final json = jsonDecode(utf8.decode(bytes));
-    expect(json['version'], 2);
+    expect(json['version'], 3);
     expect(
       json['data']['quickMeals'][0].keys,
       unorderedEquals([
         'id',
         'createdAt',
         'totalMinor',
-        'payerId',
+        'payments',
+        'changeReceived',
         'people',
         'shares',
         'recordedAsPersonalExpense',
@@ -192,11 +193,23 @@ void main() {
     expect(() => group.members.clear(), throwsUnsupportedError);
   });
 
+  test('多人合法交付產生的大額找零可由一人領取，v3 金額仍精確', () async {
+    const change = Money.maxMinor * 2 - 100;
+    final bytes = await editDocument(backup.encode(), (doc) {
+      final meal = doc['data']['quickMeals'][0];
+      meal['payments'] = {'f': Money.maxMinor, '@guest:meal:1': Money.maxMinor};
+      meal['changeReceived'] = {quickMealSelfId: change};
+    });
+    final meal = (await LedgerBackup.decode(bytes)).data.quickMeals.single;
+    expect(meal.changeReceived, {quickMealSelfId: change});
+    expect(meal.netPaidBy(quickMealSelfId), -change);
+  });
+
   test('損毀的 UTF-8、摘要、沒有支援的版本及錯誤資料型別會被拒絕', () async {
     await expectLater(LedgerBackup.decode([255, 32]), throwsFormatException);
     for (final (key, value) in [
       ('sha256', 'bad'),
-      ('version', 3),
+      ('version', 4),
       ('version', 1.0),
       ('format', ''),
     ]) {
@@ -226,13 +239,25 @@ void main() {
       (d) => d['data']['friends'].removeAt(0),
       (d) => d['data']['quickMeals'][0]['people'].remove('f'),
       (d) => d['data']['quickMeals'][0]['id'] = 'different-meal',
-      (d) => d['version'] = 1, // v1 不允許 v2 的記帳欄位。
+      (d) => d['version'] = 1, // 舊格式不接受多人現金欄位。
+      (d) => d['version'] = 2,
+      (d) => d['data']['quickMeals'][0]['payments'] = {'f': 99},
+      (d) => d['data']['quickMeals'][0]['payments'] = {'f': 50, 'no-show': 50},
+      (d) => d['data']['quickMeals'][0]['changeReceived'] = {'f': 1},
+      (d) => d['data']['quickMeals'][0]['changeReceived'] = {'f': -1},
+      (d) => d['data']['quickMeals'][0]['changeReceived'] = {
+        'f': Money.maxMinor * 2,
+        quickMealSelfId: Money.maxMinor,
+      },
+      (d) => d['data']['quickMeals'][0]['payments'] = {'f': 100.5},
+      (d) => d['data']['quickMeals'][0].remove('changeReceived'),
       (d) => d['data']['quickMeals'][0].remove('recordedAsPersonalExpense'),
       (d) => d['data']['quickMeals'][0]['recordedAsPersonalExpense'] = 1,
       (d) {
         final meal = d['data']['quickMeals'][0];
         meal['recordedAsPersonalExpense'] = true;
         meal['totalMinor'] = 1;
+        meal['payments'] = {'f': 1};
         meal['shares'] = {quickMealSelfId: 0, 'f': 1, '@guest:meal:1': 0};
       },
       (d) {

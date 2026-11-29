@@ -135,7 +135,7 @@ void main() {
     await tap(t, find.text('開始聚餐分帳'));
     expect(attendee(lin.id), findsNothing);
     expect(t.widget<FilterChip>(attendee(an.id)).selected, isFalse);
-    expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.byType(CheckboxListTile), findsNothing);
   });
 
   testWidgets('移出常用名單後原群組可查看收款資料，新增成員不再列出該朋友', (t) async {

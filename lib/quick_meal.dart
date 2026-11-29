@@ -12,13 +12,17 @@ class QuickMeal {
     required String id,
     required DateTime createdAt,
     required int total,
-    required String payerId,
+    String? payerId,
+    Map<String, int>? payments,
+    Map<String, int> changeReceived = const {},
     required Map<String, String> people,
   }) => QuickMeal.recorded(
     id: id,
     createdAt: createdAt,
     total: total,
     payerId: payerId,
+    payments: payments,
+    changeReceived: changeReceived,
     people: people,
     shares: SplitService.divide(
       total,
@@ -33,18 +37,19 @@ class QuickMeal {
     required this.id,
     required DateTime createdAt,
     required this.total,
-    required this.payerId,
+    String? payerId,
+    Map<String, int>? payments,
+    Map<String, int> changeReceived = const {},
     required Map<String, String> people,
     required Map<String, int> shares,
     this.recordedAsPersonalExpense = false,
   }) : createdAt = createdAt.toUtc(),
        people = Map.unmodifiable(people),
-       shares = Map.unmodifiable(shares) {
+       shares = Map.unmodifiable(shares),
+       payments = Map.unmodifiable(payments ?? {?payerId: total}),
+       changeReceived = Map.unmodifiable(changeReceived) {
     if (id.trim().isEmpty) throw const FormatException('缺少聚餐紀錄編號');
     if (people.length < 2) throw const FormatException('請至少選兩位出席者');
-    if (!people.containsKey(payerId)) {
-      throw const FormatException('請從出席者中選擇付款人');
-    }
     if (people.entries.any(
       (p) => p.key.trim().isEmpty || p.value.trim().isEmpty,
     )) {
@@ -65,16 +70,52 @@ class QuickMeal {
     if (recordedAsPersonalExpense && selfShare <= 0) {
       throw const FormatException('這餐沒有可記入的本人分攤金額');
     }
+    if (payerId != null && payments != null) {
+      throw const FormatException('付款人資料重複');
+    }
+    _validateCash();
   }
 
-  final String id, payerId;
+  final String id;
   final DateTime createdAt;
   final int total;
   final Map<String, String> people;
   final Map<String, int> shares;
+  final Map<String, int> payments;
+  final Map<String, int> changeReceived;
   final bool recordedAsPersonalExpense;
 
   int get selfShare => shares[quickMealSelfId] ?? 0;
+
+  // 單一付款人的舊紀錄可繼續透過 payerId 讀取。
+  String? get payerId => payments.length == 1 ? payments.keys.single : null;
+  String get payerNames => people.keys
+      .where(payments.containsKey)
+      .map((id) => people[id]!)
+      .join('、');
+
+  void _validateCash() {
+    if (payments.isEmpty ||
+        !payments.keys.every(people.containsKey) ||
+        payments.values.any((v) => v <= 0 || v > Money.maxMinor)) {
+      throw const FormatException('請選擇出席的付款人並填寫有效交付金額');
+    }
+    if (payments.length == 1 && payments.values.single != total) {
+      throw const FormatException('只有一位付款人時，交付金額為帳單全額');
+    }
+    if (!changeReceived.keys.every(people.containsKey) ||
+        changeReceived.values.any((v) => v <= 0)) {
+      throw const FormatException('請選擇出席的找零領取人並填寫有效金額');
+    }
+    final due = payments.values.fold(0, (sum, n) => sum + n) - total;
+    if (due < 0) throw const FormatException('交付總額不足');
+    var remaining = due;
+    for (final amount in changeReceived.values) {
+      if (amount > remaining) throw const FormatException('分配的找零超過應找金額');
+      remaining -= amount;
+    }
+    if (remaining != 0) throw const FormatException('找零尚未分配完畢');
+  }
 
   QuickMeal withPersonalExpenseRecorded(bool recorded) {
     if (recorded == recordedAsPersonalExpense) return this;
@@ -82,7 +123,8 @@ class QuickMeal {
       id: id,
       createdAt: createdAt,
       total: total,
-      payerId: payerId,
+      payments: payments,
+      changeReceived: changeReceived,
       people: people,
       shares: shares,
       recordedAsPersonalExpense: recorded,
@@ -97,36 +139,54 @@ class QuickMeal {
         !_guestNumber.hasMatch(personId.substring(prefix.length));
   }
 
-  List<Transfer> get transfers => SettlementService.suggest({
+  int netPaidBy(String personId) =>
+      (payments[personId] ?? 0) - (changeReceived[personId] ?? 0);
+
+  late final Map<String, int> balances = Map.unmodifiable({
     for (final share in shares.entries)
-      share.key: (share.key == payerId ? total : 0) - share.value,
+      share.key: netPaidBy(share.key) - share.value,
   });
 
+  late final List<Transfer> transfers = List.unmodifiable(
+    SettlementService.suggest(balances),
+  );
+
   String get shareText {
-    final payments = transfers;
+    final settlements = transfers;
     final firstShare = shares.values.first;
     final equalShares = shares.values.every((amount) => amount == firstShare);
     final perPerson = equalShares ? '（每人 ${Money.format(firstShare)}）' : '';
     return [
       '${shortDate(createdAt)} 聚餐分帳',
       '總額 ${Money.format(total)}｜${people.length} 人平分$perPerson',
-      '付款人：${people[payerId]}',
+      if (payments.length == 1)
+        '付款人：$payerNames'
+      else
+        '付款人：${_cashDetails(payments)}',
+      if (changeReceived.isNotEmpty) '找零：${_cashDetails(changeReceived)}',
       '',
-      for (final t in payments)
+      for (final t in settlements)
         '${people[t.fromId]} → ${people[t.toId]}　${Money.format(t.amount)}',
-      if (payments.isEmpty) '本次無須轉帳',
+      if (settlements.isEmpty) '本次無須轉帳',
     ].join('\n');
   }
+
+  String _cashDetails(Map<String, int> amounts) => [
+    for (final id in people.keys.where(amounts.containsKey))
+      '${people[id]} ${Money.format(amounts[id]!)}',
+  ].join('、');
 
   // 相同草稿可安全重送。若編號相同但內容不同，保留已儲存的原始結果。
   void verifyRetry(QuickMeal other) {
     if (total != other.total ||
-        payerId != other.payerId ||
         !createdAt.isAtSameMomentAs(other.createdAt) ||
         people.length != other.people.length ||
         people.keys.any(
           (id) =>
-              people[id] != other.people[id] || shares[id] != other.shares[id],
+              people[id] != other.people[id] ||
+              shares[id] != other.shares[id] ||
+              payments[id] != other.payments[id] ||
+              changeReceived[id] != other.changeReceived[id],
         )) {
       throw const FormatException('此聚餐已儲存，請從紀錄查看');
     }

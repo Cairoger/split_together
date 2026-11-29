@@ -59,6 +59,18 @@ Future<void> _amount(WidgetTester tester, String value) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _cashAmount(
+  WidgetTester tester,
+  String kind,
+  String id,
+  String amount,
+) async {
+  final field = _key('meal-$kind-amount-$id');
+  await _show(tester, field);
+  await tester.enterText(field, amount);
+  await tester.pumpAndSettle();
+}
+
 Future<bool> _canSave(WidgetTester tester) async {
   final button = _key('meal-save');
   await _show(tester, button);
@@ -126,7 +138,7 @@ void main() {
     await _show(tester, _key('meal-missing'));
     expect(
       tester.widget<Text>(_key('meal-missing')).data,
-      '還需要有效的帳單總額、至少兩位出席者、一位付款人。',
+      '還需要有效的帳單總額、至少兩位出席者、至少一位付款人。',
     );
     await _amount(tester, '1200');
     await _tap(tester, _attendee(quickMealSelfId));
@@ -137,10 +149,10 @@ void main() {
     );
     await tester.enterText(input, '小林、小安、小晴');
     await _tap(tester, find.widgetWithText(FilledButton, '儲存'));
-    final guestPayer = find.widgetWithText(ChoiceChip, '小林');
-    expect(tester.widget<ChoiceChip>(guestPayer).selected, isFalse);
+    final guestPayer = find.widgetWithText(CheckboxListTile, '小林');
+    expect(tester.widget<CheckboxListTile>(guestPayer).value, isFalse);
     await _show(tester, _key('meal-missing'));
-    expect(tester.widget<Text>(_key('meal-missing')).data, '還需要一位付款人。');
+    expect(tester.widget<Text>(_key('meal-missing')).data, '還需要至少一位付款人。');
     await _tap(tester, guestPayer);
     await _tap(tester, find.text('儲存並看分帳結果'));
     expect(find.text('已儲存').hitTestable(), findsOneWidget);
@@ -171,7 +183,7 @@ void main() {
       tester.widget<FilterChip>(_attendee(quickMealSelfId)).selected,
       isFalse,
     );
-    expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.byType(CheckboxListTile), findsNothing);
   });
 
   testWidgets('首頁顯示最近三餐，完整紀錄可回看更早的餐次，常用朋友依最近出席排序', (tester) async {
@@ -217,7 +229,7 @@ void main() {
       lessThan(ids.indexOf(ValueKey('meal-attendee-$never'))),
     );
     expect(friends.any((chip) => chip.selected), isFalse);
-    expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.byType(CheckboxListTile), findsNothing);
   });
 
   testWidgets('最近一餐全是封存朋友和臨時參與者，不會回頭帶入更早的一餐', (tester) async {
@@ -306,8 +318,8 @@ void main() {
     await _show(tester, _payer(lin));
     expect(
       tester
-          .widgetList<ChoiceChip>(find.byType(ChoiceChip))
-          .where((c) => c.selected),
+          .widgetList<CheckboxListTile>(find.byType(CheckboxListTile))
+          .where((box) => box.value == true),
       isEmpty,
     );
     await _show(tester, _key('meal-amount'));
@@ -353,9 +365,12 @@ void main() {
     );
     for (final id in [quickMealSelfId, previousPayer, thisPayer]) {
       expect(tester.widget<FilterChip>(_attendee(id)).selected, isTrue);
-      expect(tester.widget<ChoiceChip>(_payer(id)).selected, id == thisPayer);
+      expect(
+        tester.widget<CheckboxListTile>(_payer(id)).value,
+        id == thisPayer,
+      );
     }
-    expect(find.byType(ChoiceChip), findsNWidgets(3));
+    expect(find.byType(CheckboxListTile), findsNWidgets(3));
     await _tap(tester, _attendee(thisPayer));
     expect(_payer(thisPayer), findsNothing);
     expect(find.text('原付款人已取消出席，請重新選擇付款人。'), findsOneWidget);
@@ -511,7 +526,7 @@ void main() {
     expect(_payer(lin), findsNothing);
     await _show(tester, find.text('原付款人已取消出席，請重新選擇付款人。'));
     await _tap(tester, _attendee(lin));
-    expect(tester.widget<ChoiceChip>(_payer(lin)).selected, isFalse);
+    expect(tester.widget<CheckboxListTile>(_payer(lin)).value, isFalse);
     expect(await _canSave(tester), isFalse);
     await _tap(tester, _payer(quickMealSelfId));
     for (final invalid in ['0', '-1', '1.001', '']) {
@@ -521,6 +536,142 @@ void main() {
     final data = await repo.load();
     expect(data.quickMeals, isEmpty);
     expect(data.groups, isEmpty);
+  });
+
+  testWidgets('一位付款人自動付全額；多人交付需為有效金額且足額，剛好時可直接儲存', (tester) async {
+    final repo = MemorySplitRepository();
+    const a = quickMealSelfId;
+    final b = await repo.createFriend('阿碩');
+    final c = await repo.createFriend('阿文');
+    await _launch(tester, repo);
+    await _amount(tester, '600.25');
+    for (final id in [a, b, c]) {
+      await _tap(tester, _attendee(id));
+    }
+    await _tap(tester, _payer(a));
+    expect(await _canSave(tester), isTrue);
+    expect(_key('meal-payer-amount-$a'), findsNothing);
+    await _tap(tester, _payer(b));
+    expect(await _canSave(tester), isFalse);
+    await _cashAmount(tester, 'payer', a, '600.25');
+    await _show(tester, find.text('尚有付款金額未填妥。'));
+    expect(find.text('金額剛好，無須找零'), findsNothing);
+    expect(await _canSave(tester), isFalse);
+    await _cashAmount(tester, 'payer', a, '300');
+    for (final value in ['0', '-1', '300.001']) {
+      await _cashAmount(tester, 'payer', b, value);
+      expect(
+        tester
+            .widget<TextField>(
+              find.descendant(
+                of: _key('meal-payer-amount-$b'),
+                matching: find.byType(TextField),
+              ),
+            )
+            .decoration!
+            .errorText,
+        isNotNull,
+      );
+      expect(await _canSave(tester), isFalse);
+    }
+    await _cashAmount(tester, 'payer', b, '292.25');
+    await _show(tester, find.text(r'還差 NT$8'));
+    expect(await _canSave(tester), isFalse);
+    await _cashAmount(tester, 'payer', b, '300.25');
+    await _show(tester, find.text('金額剛好，無須找零'));
+    expect(find.text('誰拿了找零？'), findsNothing);
+    await _tap(tester, _key('meal-save'));
+    final meal = (await repo.load()).quickMeals.single;
+    expect(meal.total, 60025);
+    expect(meal.payments, {a: 30000, b: 30025});
+    expect(meal.changeReceived, isEmpty);
+    expect(meal.people.keys, unorderedEquals([a, b, c]));
+  });
+
+  testWidgets('找零可分拿或全給未付款者；調整出席同步清除找零，超分與少分均不可儲存', (tester) async {
+    final repo = MemorySplitRepository();
+    const a = quickMealSelfId;
+    final b = await repo.createFriend('B');
+    final c = await repo.createFriend('C');
+    final d = await repo.createFriend('D');
+    await _launch(tester, repo);
+    await _amount(tester, '2196');
+    for (final id in [a, b, c, d]) {
+      await _tap(tester, _attendee(id));
+    }
+    await _tap(tester, _payer(a));
+    await _tap(tester, _payer(b));
+    await _cashAmount(tester, 'payer', a, '600');
+    await _cashAmount(tester, 'payer', b, '1600');
+    await _show(tester, find.text(r'應找 NT$4'));
+    expect(await _canSave(tester), isFalse);
+    await _tap(tester, _key('meal-change-$b'));
+    await _show(tester, find.text(r'已分配找零 NT$4。'));
+    expect(await _canSave(tester), isTrue);
+    await _tap(tester, _key('meal-change-$c'));
+    await _cashAmount(tester, 'change', b, '2');
+    await _cashAmount(tester, 'change', c, '1');
+    await _show(tester, find.text(r'還有 NT$1 找零要分配。'));
+    expect(await _canSave(tester), isFalse);
+    await _cashAmount(tester, 'change', c, '3');
+    await _show(tester, find.text(r'找零多分了 NT$1。'));
+    expect(await _canSave(tester), isFalse);
+    await _cashAmount(tester, 'change', c, '2');
+    expect(await _canSave(tester), isTrue);
+
+    await _tap(tester, _attendee(c));
+    await _show(tester, find.text(r'已分配找零 NT$4。'));
+    expect(_key('meal-change-$c'), findsNothing);
+    expect(_key('meal-change-amount-$b'), findsNothing);
+    await _tap(tester, _attendee(c));
+    await _tap(tester, _key('meal-change-$b'));
+    expect(await _canSave(tester), isFalse);
+    await _tap(tester, _key('meal-change-$c'));
+    await _tap(tester, _key('meal-save'));
+    final meal = (await repo.load()).quickMeals.single;
+    expect(meal.payments, {a: 60000, b: 160000});
+    expect(meal.changeReceived, {c: 400});
+    expect(meal.shares.values, everyElement(54900));
+    expect(
+      meal.transfers
+          .where((t) => t.fromId == c)
+          .fold<int>(0, (n, t) => n + t.amount),
+      55300,
+    );
+  });
+
+  testWidgets('多人改回單人即清除舊交付和找零，重新切換多人要重新填寫', (tester) async {
+    final repo = MemorySplitRepository();
+    const a = quickMealSelfId;
+    final b = await repo.createFriend('阿哲');
+    final c = await repo.createFriend('小田');
+    await _launch(tester, repo, size: const Size(320, 700), scale: 1.6);
+    await _amount(tester, '90');
+    for (final id in [a, b, c]) {
+      await _tap(tester, _attendee(id));
+    }
+    await _tap(tester, _payer(a));
+    await _tap(tester, _payer(b));
+    await _cashAmount(tester, 'payer', a, '40');
+    await _cashAmount(tester, 'payer', b, '60');
+    await _tap(tester, _key('meal-change-$c'));
+    expect(await _canSave(tester), isTrue);
+    await _tap(tester, _payer(b));
+    expect(await _canSave(tester), isTrue);
+    await _tap(tester, _payer(b));
+    expect(await _canSave(tester), isFalse);
+    await _cashAmount(tester, 'payer', b, '60');
+    expect(await _canSave(tester), isFalse);
+    await _cashAmount(tester, 'payer', a, '40');
+    expect(await _canSave(tester), isFalse);
+    await _tap(tester, _key('meal-change-$b'));
+    await _tap(tester, _attendee(b));
+    await _tap(tester, _key('meal-save'));
+    final meal = (await repo.load()).quickMeals.single;
+    expect(meal.payments, {a: 9000});
+    expect(meal.changeReceived, isEmpty);
+    expect(meal.people.keys, unorderedEquals([a, c]));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('四人聚餐可複製及分享，回看同一餐，下一餐從空白開始', (tester) async {
@@ -547,7 +698,7 @@ void main() {
       );
     }
     for (final id in [quickMealSelfId, an, qing]) {
-      final row = _key('meal-transfer-$id');
+      final row = find.byKey(ValueKey((id, lin)));
       await _show(tester, row);
       expect(
         find.descendant(of: row, matching: find.textContaining(r'NT$300')),
@@ -558,7 +709,7 @@ void main() {
         findsOneWidget,
       );
     }
-    expect(_key('meal-transfer-$lin'), findsNothing);
+    expect(find.byKey(ValueKey((lin, lin))), findsNothing);
     await _tap(tester, _key('meal-save'));
     expect(find.text('聚餐分帳結果'), findsOneWidget);
     final first = (await repo.load()).quickMeals.single;
@@ -713,7 +864,7 @@ void main() {
       tester.widget<TextField>(_key('meal-amount')).controller!.text,
       '701.25',
     );
-    expect(tester.widget<ChoiceChip>(_payer(friend)).selected, isTrue);
+    expect(tester.widget<CheckboxListTile>(_payer(friend)).value, isTrue);
     for (final id in [quickMealSelfId, friend]) {
       expect(tester.widget<FilterChip>(_attendee(id)).selected, isTrue);
     }

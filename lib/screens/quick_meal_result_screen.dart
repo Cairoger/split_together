@@ -40,9 +40,7 @@ class QuickMealResultScreen extends StatelessWidget {
     final savedMeal = AppScope.of(context).data.quickMeals
         .where((saved) => saved.id == meal.id)
         .firstOrNull;
-    final selfShare = meal.selfShare;
-    final selfCollects =
-        meal.payerId == quickMealSelfId && meal.total > selfShare;
+    final selfCollects = (meal.balances[quickMealSelfId] ?? 0) > 0;
     return Scaffold(
       appBar: AppBar(title: const Text('聚餐分帳結果')),
       body: PageBody(
@@ -169,20 +167,23 @@ class _PersonalSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final payer = meal.people[meal.payerId]!;
-    final selfShare = meal.selfShare;
-    final selfPaid = meal.payerId == quickMealSelfId;
-    final owed = selfPaid ? meal.total - selfShare : 0;
-    final owes = !selfPaid && selfShare > 0;
+    final balance = meal.balances[quickMealSelfId] ?? 0;
+    final transfers = meal.transfers;
+    final outgoing = transfers
+        .where((t) => t.fromId == quickMealSelfId)
+        .toList();
+    final incoming = transfers.where((t) => t.toId == quickMealSelfId);
     final hasBankEntry =
         !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS);
-    final title = owes
-        ? '你要轉給$payer ${Money.format(selfShare)}'
-        : owed > 0
-        ? '你應收 ${Money.format(owed)}'
-        : '這餐你不用轉帳';
+    final title = switch (outgoing.length) {
+      1 =>
+        '你要轉給${meal.people[outgoing.single.toId]} ${Money.format(outgoing.single.amount)}',
+      > 1 => '你要轉出 ${Money.format(-balance)}',
+      _ when balance > 0 => '你應收 ${Money.format(balance)}',
+      _ => '這餐你不用轉帳',
+    };
     return Card(
       color: theme.colorScheme.primaryContainer,
       child: Padding(
@@ -207,14 +208,23 @@ class _PersonalSummary extends StatelessWidget {
                 color: theme.colorScheme.onPrimaryContainer,
               ),
             ),
+            for (final transfer in incoming)
+              Text(
+                '${meal.people[transfer.fromId]} 要轉給你 ${Money.format(transfer.amount)}',
+              ),
+            if (outgoing.length > 1)
+              for (final transfer in outgoing)
+                Text(
+                  '轉給${meal.people[transfer.toId]} ${Money.format(transfer.amount)}',
+                ),
             const SizedBox(height: 8),
             Text(
-              '本餐 ${Money.format(meal.total)} · ${meal.people.length} 人平分 · $payer 先付',
+              '本餐 ${Money.format(meal.total)} · ${meal.people.length} 人平分 · ${meal.payerNames} 先付',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onPrimaryContainer,
               ),
             ),
-            if (owes && (example || hasBankEntry)) ...[
+            if (outgoing.isNotEmpty && (example || hasBankEntry)) ...[
               const SizedBox(height: 16),
               if (example) ...[
                 FilledButton.icon(
@@ -225,7 +235,11 @@ class _PersonalSummary extends StatelessWidget {
                 const SizedBox(height: 6),
                 const Text('這是示意按鈕。自己分帳時，可從這裡選擇轉帳 App。'),
               ] else
-                _MealBankActions(friendId: meal.payerId),
+                _MealBankActions(
+                  recipients: {
+                    for (final t in outgoing) t.toId: meal.people[t.toId]!,
+                  },
+                ),
             ] else if (onShare != null) ...[
               const SizedBox(height: 16),
               FilledButton.icon(
@@ -243,8 +257,8 @@ class _PersonalSummary extends StatelessWidget {
 }
 
 class _MealBankActions extends StatefulWidget {
-  const _MealBankActions({required this.friendId});
-  final String friendId;
+  const _MealBankActions({required this.recipients});
+  final Map<String, String> recipients;
 
   @override
   State<_MealBankActions> createState() => _MealBankActionsState();
@@ -284,7 +298,9 @@ class _MealBankActionsState extends State<_MealBankActions> {
       if (number == null) return '尚未儲存收款帳號。';
       if (!mounted) return null;
       await copyAccount(number);
-      return '已複製收款帳號';
+      return widget.recipients.length == 1
+          ? '已複製收款帳號'
+          : '已複製${widget.recipients[friendId]}的收款帳號';
     }, onFailure: '無法複製帳號，請到常用朋友確認收款資料。');
   }
 
@@ -318,10 +334,6 @@ class _MealBankActionsState extends State<_MealBankActions> {
   Widget build(BuildContext context) {
     final data = AppScope.of(context).data;
     final choice = data.bankApp;
-    final friend = data.friends
-        .where((f) => f.id == widget.friendId)
-        .firstOrNull;
-    final hasAccount = friend?.bankCode != null && friend?.lastFour != null;
     final launchLabel = choice == null
         ? '選擇我的轉帳 App'
         : choice.id.startsWith('ios-shortcut:')
@@ -341,18 +353,36 @@ class _MealBankActionsState extends State<_MealBankActions> {
         const SizedBox(height: 6),
         const Text('請在轉帳 App 確認並完成付款。'),
         const SizedBox(height: 8),
-        Text(hasAccount ? friendAccountSummary(friend!) : '尚未儲存收款帳號'),
-        if (hasAccount)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              key: const ValueKey('meal-bank-copy-account'),
-              onPressed: _busy ? null : () => _copy(widget.friendId),
-              icon: const Icon(Icons.copy),
-              label: const Text('複製收款帳號'),
-            ),
-          ),
+        for (final recipient in widget.recipients.entries)
+          _recipientAccount(recipient, data.friends),
         if (_status != null) Semantics(liveRegion: true, child: Text(_status!)),
+      ],
+    );
+  }
+
+  Widget _recipientAccount(
+    MapEntry<String, String> recipient,
+    List<SavedFriend> friends,
+  ) {
+    final friend = friends.where((f) => f.id == recipient.key).firstOrNull;
+    final hasAccount = friend?.bankCode != null && friend?.lastFour != null;
+    final summary = hasAccount ? friendAccountSummary(friend!) : '尚未儲存收款帳號';
+    final several = widget.recipients.length > 1;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(several ? '${recipient.value} · $summary' : summary),
+        if (hasAccount)
+          TextButton.icon(
+            key: ValueKey(
+              several
+                  ? 'meal-bank-copy-${recipient.key}'
+                  : 'meal-bank-copy-account',
+            ),
+            onPressed: _busy ? null : () => _copy(recipient.key),
+            icon: const Icon(Icons.copy),
+            label: Text(several ? '複製${recipient.value}的收款帳號' : '複製收款帳號'),
+          ),
       ],
     );
   }
@@ -366,6 +396,9 @@ class MealBreakdown extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final transfers = meal.transfers;
+    final balances = meal.balances;
+    final showCashDetails =
+        meal.payments.length > 1 || meal.changeReceived.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -378,6 +411,9 @@ class MealBreakdown extends StatelessWidget {
                   key: ValueKey('meal-share-${person.key}'),
                   label: person.value,
                   amount: meal.shares[person.key]!,
+                  detail: showCashDetails
+                      ? _cashDetails(person.key, balances[person.key]!)
+                      : null,
                 ),
             ],
           ),
@@ -391,7 +427,7 @@ class MealBreakdown extends StatelessWidget {
               children: [
                 for (final transfer in transfers)
                   _AmountLine(
-                    key: ValueKey('meal-transfer-${transfer.fromId}'),
+                    key: ValueKey((transfer.fromId, transfer.toId)),
                     label:
                         '${meal.people[transfer.fromId]} → ${meal.people[transfer.toId]}',
                     amount: transfer.amount,
@@ -402,29 +438,52 @@ class MealBreakdown extends StatelessWidget {
       ],
     );
   }
+
+  String _cashDetails(String id, int balance) {
+    final paid = meal.payments[id] ?? 0;
+    final change = meal.changeReceived[id] ?? 0;
+    final position = balance == 0
+        ? '已結清'
+        : '${balance > 0 ? '應收' : '應付'} ${Money.format(balance.abs())}';
+    return '交付 ${Money.format(paid)} · 找零 ${Money.format(change)}\n'
+        '實墊 ${Money.format(meal.netPaidBy(id))} · $position';
+  }
 }
 
 class _AmountLine extends StatelessWidget {
-  const _AmountLine({super.key, required this.label, required this.amount});
+  const _AmountLine({
+    super.key,
+    required this.label,
+    required this.amount,
+    this.detail,
+  });
   final String label;
   final int amount;
+  final String? detail;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
     child: SizedBox(
       width: double.infinity,
-      child: Wrap(
-        spacing: 14,
-        runSpacing: 2,
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(label),
-          Text(
-            Money.format(amount),
-            style: const TextStyle(fontWeight: FontWeight.w600),
+          Wrap(
+            spacing: 14,
+            runSpacing: 2,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(label),
+              Text(
+                Money.format(amount),
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ],
           ),
+          if (detail != null)
+            Text(detail!, style: Theme.of(context).textTheme.bodySmall),
         ],
       ),
     ),
@@ -471,7 +530,7 @@ class QuickMealHistoryTile extends StatelessWidget {
       key: ValueKey('meal-history-${meal.id}'),
       title: Text('${Money.format(meal.total)} · ${meal.people.length} 人平分'),
       subtitle: Text(
-        '${_mealDate(meal.createdAt)}\n${meal.people[meal.payerId]} 先付 · 已儲存',
+        '${_mealDate(meal.createdAt)}\n${meal.payerNames} 先付 · 已儲存',
       ),
       trailing: const Icon(Icons.chevron_right),
       onTap: () => openPage<void>(context, QuickMealResultScreen(meal: meal)),
@@ -500,7 +559,9 @@ class _QuickMealExampleScreenState extends State<QuickMealExampleScreen> {
   void initState() {
     super.initState();
     if (widget.showResult) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _recordViewedResult());
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _recordViewedResult(),
+      );
     }
   }
 
@@ -512,9 +573,8 @@ class _QuickMealExampleScreenState extends State<QuickMealExampleScreen> {
       await controller.change((repo) => repo.markExampleResultSeen());
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('無法儲存教學進度，下次仍會顯示範例。')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('無法儲存教學進度，下次仍會顯示範例。')));
       }
     }
   }

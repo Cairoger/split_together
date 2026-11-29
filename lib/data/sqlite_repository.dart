@@ -263,7 +263,16 @@ class SqliteSplitRepository extends LedgerRepository {
       isUtc: true,
     ),
     total: row['total_minor'] as int,
-    payerId: row['payer_id'] as String,
+    payments: {
+      for (final m in members)
+        if ((m['paid_minor'] as int) > 0)
+          m['person_id'] as String: m['paid_minor'] as int,
+    },
+    changeReceived: {
+      for (final m in members)
+        if ((m['change_received_minor'] as int) > 0)
+          m['person_id'] as String: m['change_received_minor'] as int,
+    },
     recordedAsPersonalExpense: row['recorded_as_personal_expense'] == 1,
     people: {
       for (final m in members) m['person_id'] as String: m['name'] as String,
@@ -506,7 +515,8 @@ void _insertQuickMeal(Batch batch, QuickMeal meal) {
     'id': meal.id,
     'created_at': meal.createdAt.microsecondsSinceEpoch,
     'total_minor': meal.total,
-    'payer_id': meal.payerId,
+    // 保留舊表必要的外鍵；實際交付與找零均從出席者明細讀取。
+    'payer_id': meal.payments.keys.first,
     'recorded_as_personal_expense': meal.recordedAsPersonalExpense ? 1 : 0,
   });
   for (final person in meal.people.entries) {
@@ -515,6 +525,8 @@ void _insertQuickMeal(Batch batch, QuickMeal meal) {
       'person_id': person.key,
       'name': person.value,
       'share_minor': meal.shares[person.key]!,
+      'paid_minor': meal.payments[person.key] ?? 0,
+      'change_received_minor': meal.changeReceived[person.key] ?? 0,
     });
   }
 }

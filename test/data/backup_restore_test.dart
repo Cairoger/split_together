@@ -24,6 +24,15 @@ const _legacyBackup =
     '"people":{"@self":"我","@guest:old:1":"小林"},"shares":{"@self":301,"@guest:old:1":300}}]},'
     '"sha256":"e6d0a465f2f34bdcd8d8ceeefddfd27a356d23d2b6e9b7d1a7882b04e4fc1709"}';
 
+// 由第 2 版匯出程式產生；保留舊摘要和當時已記帳的旗標。
+const _v2Backup =
+    '{"format":"SplitTogether-Ledger","version":2,"createdAt":"2026-06-01T00:00:00.000Z",'
+    '"data":{"currency":"TWD","friends":[],"groups":[],"quickMeals":[{"id":"old",'
+    '"createdAt":"2026-05-31T13:00:00.000Z","totalMinor":601,"payerId":"@guest:old:1",'
+    '"people":{"@self":"我","@guest:old:1":"小林"},"shares":{"@self":301,"@guest:old:1":300},'
+    '"recordedAsPersonalExpense":true}]},'
+    '"sha256":"1eb2987b2a1518a2e8129716584354f7bd9c6ad73d0cf3f5893d8421528c7466"}';
+
 Future<void> _populate(SplitRepository repo) async {
   await repo.setBankApp(const BankAppChoice(id: 'test.source', label: '測試轉帳'));
   await repo.setDefaultName('出遊時的我');
@@ -215,7 +224,7 @@ void main() {
         expect(await target.isLedgerEmpty(), isFalse);
       });
 
-      test('v1 舊餐預設未記帳，記入後 v2 備份往返保留各餐狀態與原分攤', () async {
+      test('v1 舊餐預設未記帳，記入後新版備份往返保留各餐狀態與原分攤', () async {
         final legacy = await LedgerBackup.decode(utf8.encode(_legacyBackup));
         await source.restoreBackup(legacy);
         final old = (await source.load()).quickMeals.single;
@@ -223,6 +232,8 @@ void main() {
         expect(old.createdAt, DateTime.utc(2026, 5, 31, 13));
         expect(old.recordedAsPersonalExpense, isFalse);
         expect(old.selfShare, 301);
+        expect(old.payments, {'@guest:old:1': 601});
+        expect(old.changeReceived, isEmpty);
         await source.setQuickMealPersonalExpense(old.id, true);
         await source.saveQuickMeal(
           QuickMeal(
@@ -250,6 +261,68 @@ void main() {
         old.verifyRetry(restoredOld);
         expect(restoredOld.shareText, old.shareText);
         await expectLater(target.restoreBackup(legacy), throwsFormatException);
+      });
+
+      test('v2 舊檔匯入後保留單人交付、尾差與已記帳狀態', () async {
+        await target.restoreBackup(
+          await LedgerBackup.decode(utf8.encode(_v2Backup)),
+        );
+        await target.close();
+        final meal = (await target.load()).quickMeals.single;
+        expect(meal.payments, {'@guest:old:1': 601});
+        expect(meal.changeReceived, isEmpty);
+        expect(meal.selfShare, 301);
+        expect(meal.recordedAsPersonalExpense, isTrue);
+        final transfer = meal.transfers.single;
+        expect(
+          (transfer.fromId, transfer.toId, transfer.amount),
+          (quickMealSelfId, '@guest:old:1', 301),
+        );
+      });
+
+      test('多人交付及非付款人找零，重開與 v3 備份還原保留相同結算', () async {
+        final a = quickMealGuestId('cash', 1);
+        final b = quickMealGuestId('cash', 2);
+        final d = quickMealGuestId('cash', 3);
+        final dinner = QuickMeal(
+          id: 'cash',
+          createdAt: _date,
+          total: 219600,
+          people: {a: 'A', b: 'B', quickMealSelfId: 'C', d: 'D'},
+          payments: {b: 160000, a: 60000},
+          changeReceived: {quickMealSelfId: 400},
+        );
+        await source.saveQuickMeal(dinner);
+        await source.setQuickMealPersonalExpense(dinner.id, true);
+        await source.close();
+        final reopened = (await source.load()).quickMeals.single;
+
+        final bytes = await (await source.createBackup(_date)).encode();
+        final document = jsonDecode(utf8.decode(bytes));
+        expect(document['version'], 3);
+        expect(document['data']['quickMeals'][0]['payments'], dinner.payments);
+        expect(
+          document['data']['quickMeals'][0]['changeReceived'],
+          dinner.changeReceived,
+        );
+        await target.restoreBackup(await LedgerBackup.decode(bytes));
+        await target.close();
+        final restored = (await target.load()).quickMeals.single;
+        for (final meal in [reopened, restored]) {
+          expect(meal.payments, dinner.payments);
+          expect(meal.changeReceived, {quickMealSelfId: 400});
+          expect(meal.shares.values, everyElement(54900));
+          expect(meal.selfShare, 54900);
+          expect(meal.recordedAsPersonalExpense, isTrue);
+          expect(
+            meal.transfers
+                .where((t) => t.fromId == quickMealSelfId)
+                .fold(0, (sum, t) => sum + t.amount),
+            55300,
+          );
+          expect(meal.shareText, dinner.shareText);
+          meal.verifyRetry(dinner);
+        }
       });
 
       for (final kind in ['封存朋友', '空群組', '只有聚餐']) {

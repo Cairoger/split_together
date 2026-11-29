@@ -7,6 +7,8 @@ import '../ui.dart';
 import 'group_screens.dart' show editName;
 import 'quick_meal_result_screen.dart';
 
+part 'quick_meal_cash.dart';
+
 class QuickMealScreen extends StatefulWidget {
   const QuickMealScreen({super.key});
 
@@ -20,7 +22,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
   final _attendees = <String>{};
   final _guests = <String, String>{};
   final _amount = TextEditingController();
-  String? _payerId;
+  final _cash = _CashDraft();
   String? _saveError;
   String? _lastAttendeesNotice;
   bool _payerWasRemoved = false;
@@ -80,11 +82,22 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
         _attendees.add(id);
       } else {
         _attendees.remove(id);
-        if (_payerId == id) {
-          _payerId = null;
-          _payerWasRemoved = true;
+        _cash.selectReceiver(id, false);
+        if (_cash.payers.containsKey(id)) {
+          _cash.selectPayer(id, false);
+          _payerWasRemoved = _cash.payers.isEmpty;
+          _cash.clearUnneededChange(_amount.text);
         }
       }
+      _saveError = null;
+    });
+  }
+
+  void _editCash(VoidCallback edit, {bool selecting = false}) {
+    if (selecting) FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      edit();
+      _cash.clearUnneededChange(_amount.text);
       _saveError = null;
     });
   }
@@ -166,7 +179,6 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       for (final person in people.entries)
         if (_attendees.contains(person.key)) person.key: person.value,
     };
-    final payer = _payerId;
     int? total;
     String? amountError;
     if (_amount.text.trim().isNotEmpty) {
@@ -178,18 +190,30 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     } else if (_editedAmount) {
       amountError = '請輸入帳單總額。';
     }
+    final paid = _cash.payments(total);
+    final difference = total == null ? null : paid.sum - total;
+    final changeDue = difference != null && difference > 0 ? difference : 0;
+    final change = _cash.change(changeDue);
+    final showChange = changeDue > 0 && paid.errors.isEmpty;
+    final unassigned = changeDue - change.sum;
     final missing = [
       if (total == null) '有效的帳單總額',
       if (attending.length < 2) '至少兩位出席者',
-      if (payer == null) '一位付款人',
+      if (_cash.payers.isEmpty) '至少一位付款人',
     ];
     final preview =
-        total != null && attending.length >= 2 && attending.containsKey(payer)
+        missing.isEmpty &&
+            paid.errors.isEmpty &&
+            difference != null &&
+            difference >= 0 &&
+            change.errors.isEmpty &&
+            unassigned == 0
         ? QuickMeal(
             id: _draftId,
             createdAt: _createdAt,
-            total: total,
-            payerId: payer!,
+            total: total!,
+            payments: paid.amounts,
+            changeReceived: change.amounts,
             people: attending,
           )
         : null;
@@ -262,10 +286,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                           errorText: amountError,
                           errorMaxLines: 3,
                         ),
-                        onChanged: (_) => setState(() {
-                          _editedAmount = true;
-                          _saveError = null;
-                        }),
+                        onChanged: (_) => _editCash(() => _editedAmount = true),
                       ),
                       Wrap(
                         alignment: WrapAlignment.spaceBetween,
@@ -325,33 +346,76 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                           ),
                         ],
                       ),
-                      const SectionTitle('誰先付'),
+                      const SectionTitle('誰先付？'),
                       if (attending.isEmpty)
-                        const Text('先勾選出席的人，再選一位付款人。')
-                      else
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            for (final person in attending.entries)
-                              ChoiceChip(
-                                key: ValueKey('meal-payer-${person.key}'),
-                                label: Text(person.value),
-                                selected: payer == person.key,
-                                onSelected: _saving
-                                    ? null
-                                    : (_) {
-                                        FocusManager.instance.primaryFocus
-                                            ?.unfocus();
-                                        setState(() {
-                                          _payerId = person.key;
-                                          _payerWasRemoved = false;
-                                          _saveError = null;
-                                        });
-                                      },
-                              ),
-                          ],
+                        const Text('先勾選出席的人，再選付款人。')
+                      else ...[
+                        const Text('可複選，一人先付時自動帶入帳單全額。'),
+                        _CashPeople(
+                          people: attending,
+                          drafts: _cash.payers,
+                          errors: paid.errors,
+                          isChange: false,
+                          saving: _saving,
+                          onSelected: (id, yes) => _editCash(() {
+                            _cash.selectPayer(id, yes);
+                            _payerWasRemoved = false;
+                          }, selecting: true),
+                          onAmount: (id, value) =>
+                              _editCash(() => _cash.payers[id] = value),
                         ),
+                        if (total != null)
+                          Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('帳單金額 ${Money.format(total)}'),
+                                  Text('已交付 ${Money.format(paid.sum)}'),
+                                  if (difference! < 0)
+                                    Text('還差 ${Money.format(-difference)}')
+                                  else if (paid.errors.isEmpty)
+                                    Text(
+                                      difference > 0
+                                          ? '應找 ${Money.format(difference)}'
+                                          : '金額剛好，無須找零',
+                                    ),
+                                  if (paid.errors.isNotEmpty)
+                                    const Text('尚有付款金額未填妥。'),
+                                ],
+                              ),
+                            ),
+                          ),
+                        if (showChange) ...[
+                          const SectionTitle('誰拿了找零？'),
+                          _CashPeople(
+                            people: attending,
+                            drafts: _cash.receivers,
+                            errors: change.errors,
+                            isChange: true,
+                            saving: _saving,
+                            onSelected: (id, yes) => _editCash(
+                              () => _cash.selectReceiver(id, yes),
+                              selecting: true,
+                            ),
+                            onAmount: (id, value) =>
+                                _editCash(() => _cash.receivers[id] = value),
+                          ),
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              _cash.receivers.isEmpty
+                                  ? '請勾選拿到找零的人，應分配 ${Money.format(changeDue)}。'
+                                  : unassigned < 0
+                                  ? '找零多分了 ${Money.format(-unassigned)}。'
+                                  : unassigned > 0
+                                  ? '還有 ${Money.format(unassigned)} 找零要分配。'
+                                  : '已分配找零 ${Money.format(changeDue)}。',
+                            ),
+                          ),
+                        ],
+                      ],
                       if (_payerWasRemoved)
                         Semantics(
                           liveRegion: true,

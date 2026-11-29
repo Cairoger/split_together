@@ -199,7 +199,7 @@ void main() {
     expect(upgraded.groups.single.self.id, 'member');
     expect(upgraded.friends.single.isArchived, isTrue);
     final db = await databaseFactoryFfi.openDatabase(path);
-    expect(await db.getVersion(), 5);
+    expect(await db.getVersion(), ledgerSchemaVersion);
     await db.execute(
       """CREATE TRIGGER reject_record BEFORE UPDATE ON quick_meals
       BEGIN SELECT RAISE(ABORT, '測試寫入失敗'); END""",

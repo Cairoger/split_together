@@ -2,7 +2,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../domain.dart';
 
-const ledgerSchemaVersion = 5;
+const ledgerSchemaVersion = 6;
 
 // sqflite runs version callbacks inside its opening transaction. Extend the
 // migration sequence here when adding a version, keeping existing records.
@@ -23,11 +23,24 @@ Future<void> migrateLedger(Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 5 && newVersion >= 5)
       'ALTER TABLE quick_meals ADD COLUMN recorded_as_personal_expense '
           'INTEGER NOT NULL DEFAULT 0 CHECK (recorded_as_personal_expense IN (0,1))',
+    if (oldVersion < 6 && newVersion >= 6) ..._schemaV6,
   ]) {
     batch.execute(statement);
   }
   await batch.commit(noResult: true);
 }
+
+const _schemaV6 = [
+  'ALTER TABLE quick_meal_people ADD COLUMN paid_minor INTEGER NOT NULL DEFAULT 0 '
+      'CHECK (paid_minor BETWEEN 0 AND ${Money.maxMinor})',
+  'ALTER TABLE quick_meal_people ADD COLUMN change_received_minor INTEGER NOT NULL DEFAULT 0 '
+      'CHECK (change_received_minor >= 0)',
+  // 舊餐由當時的付款人交付整張帳單。分攤及記帳狀態保留原值。
+  '''UPDATE quick_meal_people SET paid_minor = COALESCE((
+    SELECT total_minor FROM quick_meals
+    WHERE id = quick_meal_people.meal_id AND payer_id = quick_meal_people.person_id
+  ), 0)''',
+];
 
 const _schemaV3 = [
   '''CREATE TABLE quick_meals (

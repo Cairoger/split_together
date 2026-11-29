@@ -16,7 +16,7 @@ final class LedgerBackup {
 
   static const maxBytes = 32 * 1024 * 1024;
   static const _format = 'SplitTogether-Ledger';
-  static const _version = 2;
+  static const _version = 3;
   final AppData data;
   final DateTime createdAt;
 
@@ -41,7 +41,7 @@ final class LedgerBackup {
     }
     if (json is! _Row || json['format'] != _format) _invalid();
     final version = _integer(json['version']);
-    if (version != 1 && version != _version) {
+    if (version < 1 || version > _version) {
       throw const FormatException('這個備份格式版本尚未支援。請確認 App 版本。');
     }
     final row = _fields(json, 'format version createdAt data sha256');
@@ -134,7 +134,8 @@ _Row _writeData(AppData data) => {
         'id': m.id,
         'createdAt': _iso(m.createdAt),
         'totalMinor': m.total,
-        'payerId': m.payerId,
+        'payments': m.payments,
+        'changeReceived': m.changeReceived,
         'people': m.people,
         'shares': m.shares,
         'recordedAsPersonalExpense': m.recordedAsPersonalExpense,
@@ -260,16 +261,23 @@ AppData _readData(_Row data, int version) {
 
   final mealIds = <String>{};
   final meals = _list(data['quickMeals'], (raw) {
-    const mealFields = 'id createdAt totalMinor payerId people shares';
-    final row = _fields(
-      raw,
-      version == 1 ? mealFields : '$mealFields recordedAsPersonalExpense',
-    );
+    const base = 'id createdAt totalMinor people shares';
+    final row = _fields(raw, switch (version) {
+      1 => '$base payerId',
+      2 => '$base payerId recordedAsPersonalExpense',
+      _ => '$base payments changeReceived recordedAsPersonalExpense',
+    });
+    final total = _amount(row['totalMinor']);
     final meal = QuickMeal.recorded(
       id: _unique(row['id'], mealIds),
       createdAt: _date(row['createdAt']),
-      total: _amount(row['totalMinor']),
-      payerId: _string(row['payerId']),
+      total: total,
+      payments: version < 3
+          ? {_string(row['payerId']): total}
+          : _map(row['payments'], _amount),
+      changeReceived: version < 3
+          ? const {}
+          : _map(row['changeReceived'], _integer),
       people: _map(row['people'], _string),
       shares: _map(row['shares'], _integer),
       recordedAsPersonalExpense:

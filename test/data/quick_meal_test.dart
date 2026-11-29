@@ -170,6 +170,65 @@ void main() {
     });
   }
 
+  test('v5 單人付款舊餐遷移為當餐付款人全額交付並保留原分攤與記帳狀態', () async {
+    final dir = await Directory.systemTemp.createTemp('split-v5-cash-');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = p.join(dir.path, 'ledger.db');
+    final old = await databaseFactoryFfi.openDatabase(
+      path,
+      options: OpenDatabaseOptions(
+        version: 5,
+        onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+        onCreate: (db, version) => migrateLedger(db, 0, version),
+      ),
+    );
+    final oldColumns = await old.rawQuery(
+      'PRAGMA table_info(quick_meal_people)',
+    );
+    expect(oldColumns.map((r) => r['name']), isNot(contains('paid_minor')));
+    await old.transaction((tx) async {
+      for (final (id, selfPaid) in [('first', true), ('last', false)]) {
+        final guest = quickMealGuestId(id, 1);
+        await tx.insert('quick_meals', {
+          'id': id,
+          'created_at': date.microsecondsSinceEpoch,
+          'total_minor': 101,
+          'payer_id': selfPaid ? quickMealSelfId : guest,
+          'recorded_as_personal_expense': selfPaid ? 1 : 0,
+        });
+        for (final (person, name, share) in [
+          (quickMealSelfId, '我', 51),
+          (guest, '同桌', 50),
+        ]) {
+          await tx.insert('quick_meal_people', {
+            'meal_id': id,
+            'person_id': person,
+            'name': name,
+            'share_minor': share,
+          });
+        }
+      }
+    });
+    await old.close();
+    final repo = SqliteSplitRepository(factory: databaseFactoryFfi, path: path);
+    addTearDown(repo.close);
+    for (var read = 0; read < 2; read++) {
+      final meals = (await repo.load()).quickMeals;
+      expect(meals, hasLength(2));
+      for (final meal in meals) {
+        final guest = quickMealGuestId(meal.id, 1);
+        final selfPaid = meal.id == 'first';
+        expect(meal.payments, {selfPaid ? quickMealSelfId : guest: 101});
+        expect(meal.changeReceived, isEmpty);
+        expect(meal.shares, {quickMealSelfId: 51, guest: 50});
+        expect(meal.recordedAsPersonalExpense, selfPaid);
+        expect(meal.transfers.single.amount, selfPaid ? 50 : 51);
+        expect(meal.transfers.single.toId, selfPaid ? quickMealSelfId : guest);
+      }
+      await repo.close();
+    }
+  });
+
   test('v2 遷移保留收款帳號、銀行偏好、消費及還款；聚餐交易失敗可重試，重開讀回結果', () async {
     final directory = await Directory.systemTemp.createTemp('split-meals-');
     addTearDown(() => directory.delete(recursive: true));
