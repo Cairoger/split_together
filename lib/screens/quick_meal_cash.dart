@@ -99,6 +99,7 @@ class _CashDraft {
 
 class _CashPeople extends StatelessWidget {
   const _CashPeople({
+    super.key,
     required this.people,
     required this.drafts,
     required this.errors,
@@ -113,49 +114,106 @@ class _CashPeople extends StatelessWidget {
   final void Function(String, bool) onSelected;
   final void Function(String, String) onAmount;
 
-  @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      for (final person in people.entries)
-        Column(
-          key: ValueKey(person.key),
-          children: [
-            CheckboxListTile(
-              key: ValueKey(
-                'meal-${isChange ? 'change' : 'payer'}-${person.key}',
-              ),
-              controlAffinity: ListTileControlAffinity.leading,
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: Text(person.value),
-              value: drafts.containsKey(person.key),
-              onChanged: saving ? null : (yes) => onSelected(person.key, yes!),
-            ),
-            if (drafts.length > 1 && drafts.containsKey(person.key))
-              Padding(
-                padding: const EdgeInsetsDirectional.only(start: 16, bottom: 8),
-                child: TextFormField(
-                  key: ValueKey(
-                    'meal-${isChange ? 'change' : 'payer'}-amount-${person.key}',
-                  ),
-                  initialValue: drafts[person.key],
-                  readOnly: saving,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  decoration: InputDecoration(
-                    labelText: isChange
-                        ? '${person.value}拿到的找零'
-                        : '${person.value}交給店家多少',
-                    prefixText: r'NT$ ',
-                    errorText: errors[person.key],
-                    errorMaxLines: 3,
-                  ),
-                  onChanged: (value) => onAmount(person.key, value),
-                ),
-              ),
-          ],
+  Widget? _amountField(String id, String name) {
+    if (drafts.length < 2 || !drafts.containsKey(id)) {
+      return null;
+    }
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(start: 16, bottom: 8),
+      child: TextFormField(
+        key: ValueKey('meal-${isChange ? 'change' : 'payer'}-amount-$id'),
+        initialValue: drafts[id],
+        readOnly: saving,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: InputDecoration(
+          labelText: isChange ? '$name拿到的找零' : '$name交給店家多少',
+          prefixText: r'NT$ ',
+          errorText: errors[id],
+          errorMaxLines: 3,
         ),
+        onChanged: (value) => onAmount(id, value),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TextFieldTapRegion(
+      child: Column(
+        children: [
+          for (final person in people.entries)
+            Column(
+              key: ValueKey(person.key),
+              children: [
+                CheckboxListTile(
+                  key: ValueKey(
+                    'meal-${isChange ? 'change' : 'payer'}-${person.key}',
+                  ),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(person.value),
+                  value: drafts.containsKey(person.key),
+                  onChanged: saving
+                      ? null
+                      : (yes) => onSelected(person.key, yes!),
+                ),
+                if (isChange)
+                  _amountField(person.key, person.value) ??
+                      const SizedBox.shrink()
+                else
+                  _CashReveal(
+                    expand: true,
+                    child: _amountField(person.key, person.value),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CashReveal extends StatelessWidget {
+  const _CashReveal({super.key, required this.child, this.expand = false});
+
+  final Widget? child;
+  final bool expand;
+
+  static Widget _expand(Widget child, Animation<double> progress) =>
+      SizeTransition(
+        sizeFactor: progress,
+        alignment: Alignment.topCenter,
+        child: child,
+      );
+
+  // 退場的舊內容可以繼續繪製，但要立即退出點擊、鍵盤焦點與報讀。
+  static Widget _layout(Widget? current, List<Widget> previous) => Stack(
+    alignment: AlignmentDirectional.topStart,
+    children: [
+      for (final outgoing in previous)
+        ExcludeFocus(
+          key: outgoing.key,
+          child: ExcludeSemantics(child: IgnorePointer(child: outgoing)),
+        ),
+      current ?? const SizedBox.shrink(),
     ],
   );
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return child ?? const SizedBox.shrink();
+    }
+    return AnimatedSwitcher(
+      duration: Duration(milliseconds: expand ? 180 : 160),
+      switchInCurve: expand ? Curves.easeOutCubic : Curves.linear,
+      switchOutCurve: expand ? Curves.easeOutCubic : Curves.linear,
+      transitionBuilder: expand
+          ? _expand
+          : AnimatedSwitcher.defaultTransitionBuilder,
+      layoutBuilder: _layout,
+      child: child,
+    );
+  }
 }

@@ -115,6 +115,143 @@ Future<void> _saveMeal(
 }
 
 void main() {
+  testWidgets('找零提示在門檻切換時淡入淡出，持續超付時更新數字不重播', (tester) async {
+    final repo = MemorySplitRepository();
+    const a = quickMealSelfId;
+    final b = await repo.createFriend('小林');
+    await _launch(tester, repo, size: const Size(520, 2200));
+    await _amount(tester, '100');
+    for (final id in [a, b]) {
+      await _tap(tester, _attendee(id));
+      await _tap(tester, _payer(id));
+    }
+    await _cashAmount(tester, 'payer', a, '101');
+    final heading = find.text('誰拿了找零？');
+    expect(heading, findsNothing); // 另一位付款人的金額還沒填妥
+    final input = _key('meal-payer-amount-$b');
+    await tester.enterText(input, '1');
+    await tester.pump();
+
+    final amountDue = find.textContaining(r'應找 NT$');
+    double opacity(Finder child) {
+      final fade = find
+          .ancestor(of: child, matching: find.byType(FadeTransition))
+          .first;
+      return tester.widget<FadeTransition>(fade).opacity.value;
+    }
+
+    expect(opacity(amountDue), 0);
+    expect(opacity(heading), 0);
+    await tester.pump(const Duration(milliseconds: 60));
+    final partial = opacity(heading);
+    expect(opacity(amountDue), closeTo(partial, .001));
+    expect(partial, allOf(greaterThan(0), lessThan(1)));
+    tester.testTextInput.enterText('2');
+    await tester.pump();
+    expect(find.text(r'應找 NT$3'), findsOneWidget);
+    expect(opacity(heading), closeTo(partial, .001));
+    expect(opacity(amountDue), closeTo(partial, .001));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(opacity(heading), 1);
+    expect(opacity(amountDue), 1);
+    tester.testTextInput.enterText('3');
+    await tester.pump();
+    expect(opacity(heading), 1);
+    expect(opacity(amountDue), 1);
+    expect(find.text(r'應找 NT$4'), findsOneWidget);
+
+    final firstReceiver = _key('meal-change-$a');
+    await _tap(tester, firstReceiver);
+    await _tap(tester, _key('meal-change-$b'));
+    final receiverInput = find.descendant(
+      of: _key('meal-change-amount-$a'),
+      matching: find.byType(EditableText),
+    );
+    expect(receiverInput, findsOneWidget);
+    await tester.enterText(input, '');
+    await tester.pump();
+    expect(firstReceiver.hitTestable(), findsNothing);
+    if (receiverInput.evaluate().isNotEmpty) {
+      final node = tester.widget<EditableText>(receiverInput).focusNode;
+      node.requestFocus();
+      await tester.pump();
+      expect(node.hasFocus, isFalse);
+    }
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(opacity(heading), allOf(greaterThan(0), lessThan(1)));
+    expect(opacity(amountDue), closeTo(opacity(heading), .001));
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(heading, findsNothing);
+    expect(find.text(r'應找 NT$4'), findsNothing);
+  });
+
+  testWidgets('減少動態效果時找零提示在同一幀切換', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final repo = MemorySplitRepository();
+    const a = quickMealSelfId;
+    final b = await repo.createFriend('小林');
+    await _launch(tester, repo, size: const Size(520, 2200));
+    await _amount(tester, '100');
+    for (final id in [a, b]) {
+      await _tap(tester, _attendee(id));
+      await _tap(tester, _payer(id));
+    }
+    await _cashAmount(tester, 'payer', a, '50');
+    final input = _key('meal-payer-amount-$b');
+    await tester.enterText(input, '51');
+    await tester.pump();
+    final heading = find.text('誰拿了找零？');
+    expect(heading, findsOneWidget);
+    final fades = find.ancestor(
+      of: heading,
+      matching: find.byType(FadeTransition),
+    );
+    for (final fade in tester.widgetList<FadeTransition>(fades)) {
+      expect(fade.opacity.value, 1);
+    }
+    tester.testTextInput.enterText('50');
+    await tester.pump();
+    expect(heading, findsNothing);
+    expect(find.text('金額剛好，無須找零'), findsOneWidget);
+  });
+
+  testWidgets('窄螢幕大字與鍵盤下可完成交付、找零並查看本人應收', (tester) async {
+    final repo = MemorySplitRepository();
+    final b = await repo.createFriend('小林');
+    final c = await repo.createFriend('小安');
+    final d = await repo.createFriend('小晴');
+    await _launch(tester, repo, size: const Size(320, 540), scale: 1.6);
+    await _amount(tester, '2196');
+    for (final id in [quickMealSelfId, b, c, d]) {
+      await _tap(tester, _attendee(id));
+    }
+    await _tap(tester, _payer(quickMealSelfId));
+    await _tap(tester, _payer(b));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    for (final (id, amount) in [(quickMealSelfId, '600'), (b, '1600')]) {
+      final field = _key('meal-payer-amount-$id');
+      await _show(tester, field);
+      expect(field.hitTestable(), findsOneWidget);
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      tester.testTextInput.enterText(amount);
+      await tester.pumpAndSettle();
+    }
+    await _show(tester, find.text(r'應找 NT$4'));
+    await _tap(tester, _key('meal-change-$b'));
+    expect(await _canSave(tester), isTrue);
+    await _tap(tester, _key('meal-save'));
+    await _show(tester, find.text(r'你應收 NT$51'));
+    expect((await repo.load()).quickMeals.single.changeReceived, {b: 400});
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('新使用者可在首頁直接用臨時參與者完成一餐並從最近聚餐返回', (tester) async {
     final repo = MemorySplitRepository();
     await _launch(tester, repo, openForm: false);

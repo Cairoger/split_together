@@ -26,6 +26,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
   final _attendees = <String>{};
   final _guests = <String, String>{};
   final _amount = TextEditingController();
+  final _billFocus = FocusNode();
   late final _cash = _CashDraft(widget.originalMeal);
   String? _saveError;
   String? _lastAttendeesNotice;
@@ -46,6 +47,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
 
   @override
   void dispose() {
+    _billFocus.dispose();
     _amount.dispose();
     super.dispose();
   }
@@ -87,7 +89,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
 
   void _addLastAttendees(List<String> ids, int skipped) {
     if (_saving || _lastAttendeesNotice != null) return;
-    FocusManager.instance.primaryFocus?.unfocus();
+    _billFocus.unfocus();
     setState(() {
       final before = _attendees.length;
       _attendees.addAll(ids);
@@ -99,7 +101,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
   }
 
   void _selectAttendee(String id, bool selected) {
-    FocusManager.instance.primaryFocus?.unfocus();
+    _billFocus.unfocus();
     setState(() {
       if (selected) {
         _attendees.add(id);
@@ -116,8 +118,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     });
   }
 
-  void _editCash(VoidCallback edit, {bool selecting = false}) {
-    if (selecting) FocusManager.instance.primaryFocus?.unfocus();
+  void _editCash(VoidCallback edit) {
     setState(() {
       edit();
       _cash.clearUnneededChange(_amount.text);
@@ -375,6 +376,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                       TextField(
                         key: const ValueKey('meal-amount'),
                         controller: _amount,
+                        focusNode: _billFocus,
                         readOnly: _saving,
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
@@ -393,25 +395,29 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                         ),
                         onChanged: (_) => _editCash(() => _editedAmount = true),
                       ),
-                      Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 8,
-                        children: [
-                          SectionTitle(original == null ? '今天有哪些人' : '這餐有哪些人'),
-                          if (original == null &&
-                              _lastAttendeesNotice == null &&
-                              reusableIds.isNotEmpty)
-                            TextButton(
-                              onPressed: _saving
-                                  ? null
-                                  : () => _addLastAttendees(
-                                      reusableIds,
-                                      lastIds.length - reusableIds.length,
-                                    ),
-                              child: const Text('帶入上次出席者'),
+                      TextFieldTapRegion(
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          children: [
+                            SectionTitle(
+                              original == null ? '今天有哪些人' : '這餐有哪些人',
                             ),
-                        ],
+                            if (original == null &&
+                                _lastAttendeesNotice == null &&
+                                reusableIds.isNotEmpty)
+                              TextButton(
+                                onPressed: _saving
+                                    ? null
+                                    : () => _addLastAttendees(
+                                        reusableIds,
+                                        lastIds.length - reusableIds.length,
+                                      ),
+                                child: const Text('帶入上次出席者'),
+                              ),
+                          ],
+                        ),
                       ),
                       if (_lastAttendeesNotice != null)
                         Padding(
@@ -421,20 +427,22 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                             child: Text(_lastAttendeesNotice!),
                           ),
                         ),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        children: [
-                          for (final person in people.entries)
-                            FilterChip(
-                              key: ValueKey('meal-attendee-${person.key}'),
-                              label: Text(person.value),
-                              selected: attending.containsKey(person.key),
-                              onSelected: _saving
-                                  ? null
-                                  : (yes) => _selectAttendee(person.key, yes),
-                            ),
-                        ],
+                      TextFieldTapRegion(
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            for (final person in people.entries)
+                              FilterChip(
+                                key: ValueKey('meal-attendee-${person.key}'),
+                                label: Text(person.value),
+                                selected: attending.containsKey(person.key),
+                                onSelected: _saving
+                                    ? null
+                                    : (yes) => _selectAttendee(person.key, yes),
+                              ),
+                          ],
+                        ),
                       ),
                       Wrap(
                         spacing: 4,
@@ -458,15 +466,17 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                       else ...[
                         const Text('可複選，一人先付時自動帶入帳單全額。'),
                         _CashPeople(
+                          key: const ValueKey('meal-payers'),
                           people: attending,
                           drafts: _cash.payers,
                           errors: paid.errors,
                           isChange: false,
                           saving: _saving,
                           onSelected: (id, yes) => _editCash(() {
+                            _billFocus.unfocus();
                             _cash.selectPayer(id, yes);
                             _payerWasRemoved = false;
-                          }, selecting: true),
+                          }),
                           onAmount: (id, value) =>
                               _editCash(() => _cash.payers[id] = value),
                         ),
@@ -481,46 +491,59 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                                   Text('已交付 ${Money.format(paid.sum)}'),
                                   if (difference! < 0)
                                     Text('還差 ${Money.format(-difference)}')
-                                  else if (paid.errors.isEmpty)
-                                    Text(
-                                      difference > 0
-                                          ? '應找 ${Money.format(difference)}'
-                                          : '金額剛好，無須找零',
-                                    ),
+                                  else if (difference == 0 &&
+                                      paid.errors.isEmpty)
+                                    const Text('金額剛好，無須找零'),
+                                  _CashReveal(
+                                    key: const ValueKey('meal-change-due'),
+                                    child: showChange
+                                        ? Text('應找 ${Money.format(changeDue)}')
+                                        : null,
+                                  ),
                                   if (paid.errors.isNotEmpty)
                                     const Text('尚有付款金額未填妥。'),
                                 ],
                               ),
                             ),
                           ),
-                        if (showChange) ...[
-                          const SectionTitle('誰拿了找零？'),
-                          _CashPeople(
-                            people: attending,
-                            drafts: _cash.receivers,
-                            errors: change.errors,
-                            isChange: true,
-                            saving: _saving,
-                            onSelected: (id, yes) => _editCash(
-                              () => _cash.selectReceiver(id, yes),
-                              selecting: true,
-                            ),
-                            onAmount: (id, value) =>
-                                _editCash(() => _cash.receivers[id] = value),
-                          ),
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              _cash.receivers.isEmpty
-                                  ? '請勾選拿到找零的人，應分配 ${Money.format(changeDue)}。'
-                                  : unassigned < 0
-                                  ? '找零多分了 ${Money.format(-unassigned)}。'
-                                  : unassigned > 0
-                                  ? '還有 ${Money.format(unassigned)} 找零要分配。'
-                                  : '已分配找零 ${Money.format(changeDue)}。',
-                            ),
-                          ),
-                        ],
+                        _CashReveal(
+                          key: const ValueKey('meal-change-reveal'),
+                          child: showChange
+                              ? Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    const SectionTitle('誰拿了找零？'),
+                                    _CashPeople(
+                                      people: attending,
+                                      drafts: _cash.receivers,
+                                      errors: change.errors,
+                                      isChange: true,
+                                      saving: _saving,
+                                      onSelected: (id, yes) => _editCash(() {
+                                        _billFocus.unfocus();
+                                        _cash.selectReceiver(id, yes);
+                                      }),
+                                      onAmount: (id, value) => _editCash(
+                                        () => _cash.receivers[id] = value,
+                                      ),
+                                    ),
+                                    Semantics(
+                                      liveRegion: true,
+                                      child: Text(
+                                        _cash.receivers.isEmpty
+                                            ? '請勾選拿到找零的人，應分配 ${Money.format(changeDue)}。'
+                                            : unassigned < 0
+                                            ? '找零多分了 ${Money.format(-unassigned)}。'
+                                            : unassigned > 0
+                                            ? '還有 ${Money.format(unassigned)} 找零要分配。'
+                                            : '已分配找零 ${Money.format(changeDue)}。',
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              : null,
+                        ),
                       ],
                       if (_payerWasRemoved)
                         Semantics(
