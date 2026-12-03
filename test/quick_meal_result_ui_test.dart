@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:split_together/app_theme.dart';
 import 'package:split_together/data/memory_repository.dart';
 import 'package:split_together/domain.dart';
 import 'package:split_together/screens/quick_meal_result_screen.dart';
@@ -9,15 +10,16 @@ import 'package:split_together/state.dart';
 Future<void> showPage(
   WidgetTester tester,
   MemorySplitRepository repo,
-  Widget page,
-) async {
+  Widget page, {
+  ThemeData? theme,
+}) async {
   final controller = AppController(repo);
   await controller.initialize();
   addTearDown(controller.dispose);
   await tester.pumpWidget(
     AppScope(
       controller: controller,
-      child: MaterialApp(home: page),
+      child: MaterialApp(theme: theme, home: page),
     ),
   );
   await tester.pumpAndSettle();
@@ -32,10 +34,78 @@ QuickMeal meal(String payer, Map<String, String> people, int total) =>
       people: people,
     );
 
+// 呈現層也接受同時有兩種方向的轉帳清單，測試不需改動既有的結算建議。
+class _MealWithBothDirections extends QuickMeal {
+  _MealWithBothDirections()
+    : super.recorded(
+        id: 'two-directions',
+        createdAt: DateTime.utc(2026),
+        total: 120000,
+        people: const {quickMealSelfId: '我', 'a': '阿明', 'b': '小美', 'c': '小林'},
+        shares: const {
+          quickMealSelfId: 30000,
+          'a': 30000,
+          'b': 30000,
+          'c': 30000,
+        },
+        payments: const {
+          quickMealSelfId: 30000,
+          'a': 40000,
+          'b': 40000,
+          'c': 10000,
+        },
+      );
+
+  @override
+  List<Transfer> get transfers => const [
+    Transfer(fromId: 'c', toId: quickMealSelfId, amount: 20000),
+    Transfer(fromId: quickMealSelfId, toId: 'a', amount: 10000),
+    Transfer(fromId: quickMealSelfId, toId: 'b', amount: 10000),
+  ];
+}
+
 void main() {
   const self = quickMealSelfId;
   const two = {self: '我', 'lin': '小林'};
   const three = {self: '我', 'lin': '小林', 'chen': '小陳'};
+
+  testWidgets('同時有應付和應收時分列兩種方向、對象與金額；只突出轉帳操作', (tester) async {
+    await showPage(
+      tester,
+      MemorySplitRepository(),
+      QuickMealResultScreen(meal: _MealWithBothDirections()),
+    );
+    expect(find.text(r'你要轉出 NT$200'), findsOneWidget);
+    expect(find.text(r'轉給阿明 NT$100'), findsOneWidget);
+    expect(find.text(r'轉給小美 NT$100'), findsOneWidget);
+    expect(find.text(r'這餐你應收 NT$200'), findsOneWidget);
+    expect(find.text(r'小林 要轉給你 NT$200'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '選擇我的轉帳 App'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '分享分帳清單'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('小螢幕深色大字先讀到本人應付金額，再讀到完整的長姓名', (tester) async {
+    tester.view.physicalSize = const Size(320, 540);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const name = '阿明（這次聚餐的先付款人與聚餐聯絡窗口）';
+    final dinner = meal('lin', {self: '我', 'lin': name}, Money.maxMinor);
+    final expected = Money.format(dinner.selfShare);
+    await showPage(
+      tester,
+      MemorySplitRepository(),
+      QuickMealResultScreen(meal: dinner),
+      theme: darkTheme,
+    );
+    final heading = find.byKey(const ValueKey('meal-personal-summary'));
+    expect(tester.getSemantics(heading).label.trim(), '你要轉出 $expected');
+    expect(tester.getBottomRight(heading).dy, lessThan(540));
+    expect(find.text('轉給$name $expected'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('我先付時醒目顯示扣除自付份額後的應收總額，並從主按鈕分享清單', (tester) async {
     final dinner = meal(self, three, 90000);
@@ -52,7 +122,7 @@ void main() {
       MemorySplitRepository(),
       QuickMealResultScreen(meal: dinner),
     );
-    expect(find.text(r'你應收 NT$600').hitTestable(), findsOneWidget);
+    expect(find.text(r'這餐你應收 NT$600').hitTestable(), findsOneWidget);
     expect(find.byKey(const ValueKey('meal-bank-open')), findsNothing);
     final button = find.widgetWithText(FilledButton, '分享分帳清單');
     expect(button.hitTestable(), findsOneWidget);
@@ -101,6 +171,11 @@ void main() {
         QuickMealResultScreen(meal: dinner),
       );
       expect(find.text('這餐你不用轉帳').hitTestable(), findsOneWidget);
+      expect(find.text(r'應轉金額 NT$0').hitTestable(), findsOneWidget);
+      expect(
+        find.textContaining('本餐 ${Money.format(dinner.total)} ·'),
+        findsOneWidget,
+      );
       expect(find.byKey(const ValueKey('meal-bank-open')), findsNothing);
       expect(
         find.byKey(const ValueKey('meal-bank-copy-account')),
@@ -188,7 +263,8 @@ void main() {
     for (final account in [accountA, accountB]) {
       expect(shareTexts.single, isNot(contains(account)));
     }
-    await tapDown(find.text(r'記入我的支出 · NT$549'));
+    expect(find.text(r'你的餐費 NT$549'), findsOneWidget);
+    await tapDown(find.text('記入我的支出'));
     expect(
       (await repo.load()).personalExpenses(dinner.createdAt).monthTotal,
       54900,
@@ -229,6 +305,16 @@ void main() {
           matching: find.byType(Scrollable),
         )
         .first;
+    expect(row, findsNothing);
+    final details = find.text('實付與找零明細');
+    await tester.scrollUntilVisible(details, 160, scrollable: scroll);
+    await Scrollable.ensureVisible(tester.element(details), alignment: 0.5);
+    await tester.pumpAndSettle();
+    final transfer = find.byKey(const ValueKey((self, 'b')));
+    expect(transfer, findsOneWidget);
+    expect(row, findsNothing);
+    await tester.tap(details);
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(row, 160, scrollable: scroll);
     expect(
       find.descendant(of: row, matching: find.text(r'NT$549')),
@@ -248,6 +334,12 @@ void main() {
       ),
       findsOneWidget,
     );
+    await tester.ensureVisible(details);
+    await tester.pumpAndSettle();
+    await tester.tap(details);
+    await tester.pumpAndSettle();
+    expect(row, findsNothing);
+    expect(transfer, findsOneWidget);
   });
 
   testWidgets('我與別人一起先付時列出應收來源；已結清時不顯示轉帳入口', (tester) async {
@@ -264,7 +356,7 @@ void main() {
       MemorySplitRepository(),
       QuickMealResultScreen(meal: dinner),
     );
-    expect(find.text(r'你應收 NT$1,047'), findsOneWidget);
+    expect(find.text(r'這餐你應收 NT$1,047'), findsOneWidget);
     expect(find.text(r'C 要轉給你 NT$549'), findsOneWidget);
     expect(find.text(r'D 要轉給你 NT$498'), findsOneWidget);
     expect(find.byKey(const ValueKey('meal-bank-open')), findsNothing);

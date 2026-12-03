@@ -123,6 +123,7 @@ void main() {
     await _amount(tester, '100');
     for (final id in [a, b]) {
       await _tap(tester, _attendee(id));
+      if (id == b) await _tap(tester, find.text('新增付款人'));
       await _tap(tester, _payer(id));
     }
     await _cashAmount(tester, 'payer', a, '101');
@@ -132,7 +133,7 @@ void main() {
     await tester.enterText(input, '1');
     await tester.pump();
 
-    final amountDue = find.textContaining(r'應找 NT$');
+    final amountDue = find.textContaining(RegExp(r'^找零 NT\$'));
     double opacity(Finder child) {
       final fade = find
           .ancestor(of: child, matching: find.byType(FadeTransition))
@@ -148,7 +149,7 @@ void main() {
     expect(partial, allOf(greaterThan(0), lessThan(1)));
     tester.testTextInput.enterText('2');
     await tester.pump();
-    expect(find.text(r'應找 NT$3'), findsOneWidget);
+    expect(find.text(r'找零 NT$3'), findsOneWidget);
     expect(opacity(heading), closeTo(partial, .001));
     expect(opacity(amountDue), closeTo(partial, .001));
     await tester.pump(const Duration(milliseconds: 100));
@@ -158,7 +159,7 @@ void main() {
     await tester.pump();
     expect(opacity(heading), 1);
     expect(opacity(amountDue), 1);
-    expect(find.text(r'應找 NT$4'), findsOneWidget);
+    expect(find.text(r'找零 NT$4'), findsOneWidget);
 
     final firstReceiver = _key('meal-change-$a');
     await _tap(tester, firstReceiver);
@@ -183,7 +184,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 80));
     await tester.pump(const Duration(milliseconds: 16));
     expect(heading, findsNothing);
-    expect(find.text(r'應找 NT$4'), findsNothing);
+    expect(find.text(r'找零 NT$4'), findsNothing);
   });
 
   testWidgets('減少動態效果時找零提示在同一幀切換', (tester) async {
@@ -197,6 +198,7 @@ void main() {
     await _amount(tester, '100');
     for (final id in [a, b]) {
       await _tap(tester, _attendee(id));
+      if (id == b) await _tap(tester, find.text('新增付款人'));
       await _tap(tester, _payer(id));
     }
     await _cashAmount(tester, 'payer', a, '50');
@@ -229,6 +231,7 @@ void main() {
       await _tap(tester, _attendee(id));
     }
     await _tap(tester, _payer(quickMealSelfId));
+    await _tap(tester, find.text('新增付款人'));
     await _tap(tester, _payer(b));
     tester.view.viewInsets = const FakeViewPadding(bottom: 220);
     addTearDown(tester.view.resetViewInsets);
@@ -242,12 +245,35 @@ void main() {
       expect(tester.testTextInput.isVisible, isTrue);
       tester.testTextInput.enterText(amount);
       await tester.pumpAndSettle();
+      final floatingLabel = find.descendant(
+        of: field,
+        matching: find.textContaining('交給店家多少'),
+      );
+      final transition = find
+          .ancestor(of: field, matching: find.byType(SizeTransition))
+          .first;
+      expect(
+        tester.getTopLeft(floatingLabel).dy,
+        greaterThanOrEqualTo(tester.getTopLeft(transition).dy),
+      );
     }
-    await _show(tester, find.text(r'應找 NT$4'));
+    await _show(tester, find.text(r'找零 NT$4'));
     await _tap(tester, _key('meal-change-$b'));
+    await _show(tester, find.text(r'小林拿到 NT$4'));
+    await _show(tester, _key('meal-change-$b'));
+    final receiver = tester.getSemantics(_key('meal-change-$b'));
+    expect(receiver.label, contains('小林'));
+    expect(
+      tester.getSize(_key('meal-change-$b')).height,
+      greaterThanOrEqualTo(48),
+    );
     expect(await _canSave(tester), isTrue);
+    expect(
+      find.ancestor(of: _key('meal-save'), matching: find.byType(ListView)),
+      findsOneWidget,
+    );
     await _tap(tester, _key('meal-save'));
-    await _show(tester, find.text(r'你應收 NT$51'));
+    await _show(tester, find.text(r'這餐你應收 NT$51'));
     expect((await repo.load()).quickMeals.single.changeReceived, {b: 400});
     expect(tester.takeException(), isNull);
   });
@@ -500,6 +526,7 @@ void main() {
       tester.widget<TextField>(_key('meal-amount')).controller!.text,
       '193.45',
     );
+    await _tap(tester, find.text('新增付款人'));
     for (final id in [quickMealSelfId, previousPayer, thisPayer]) {
       expect(tester.widget<FilterChip>(_attendee(id)).selected, isTrue);
       expect(
@@ -688,6 +715,7 @@ void main() {
     await _tap(tester, _payer(a));
     expect(await _canSave(tester), isTrue);
     expect(_key('meal-payer-amount-$a'), findsNothing);
+    await _tap(tester, find.text('新增付款人'));
     await _tap(tester, _payer(b));
     expect(await _canSave(tester), isFalse);
     await _cashAmount(tester, 'payer', a, '600.25');
@@ -725,6 +753,62 @@ void main() {
     expect(meal.people.keys, unorderedEquals([a, b, c]));
   });
 
+  testWidgets('更換付款人保留交付金額，改為剛好付清後再超付要重選找零', (tester) async {
+    final repo = MemorySplitRepository();
+    const me = quickMealSelfId;
+    final lin = await repo.createFriend('小林');
+    final ming = await repo.createFriend('阿明');
+    await _launch(tester, repo);
+    await _amount(tester, '1200');
+    await _tap(tester, _attendee(me));
+    await _tap(tester, _payer(me));
+    final add = _key('meal-add-payer');
+    expect(tester.widget<TextButton>(add).onPressed, isNull);
+    await _tap(tester, _attendee(lin));
+    await _tap(tester, _attendee(ming));
+    expect(tester.widget<TextButton>(add).onPressed, isNotNull);
+    expect(find.text(r'先付全額 NT$1,200'), findsOneWidget);
+    expect(_payer(lin), findsNothing);
+    await _tap(tester, _key('meal-replace-payer-$me'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(_payer(me), findsOneWidget);
+    await _tap(tester, _key('meal-replace-payer-$me'));
+    await _tap(tester, _key('meal-replacement-$lin'));
+    expect(_payer(me), findsNothing);
+    expect(_payer(lin), findsOneWidget);
+    expect(_key('meal-payer-amount-$lin'), findsNothing);
+    await _tap(tester, find.text('新增付款人'));
+    await _tap(tester, _payer(ming));
+    await _cashAmount(tester, 'payer', lin, '500');
+    await _cashAmount(tester, 'payer', ming, '710');
+    await _show(tester, find.text(r'找零 NT$10'));
+    expect(find.text(r'帳單總額 NT$1,200'), findsOneWidget);
+    expect(find.text(r'交給店家合計 NT$1,210'), findsOneWidget);
+    await _tap(tester, _key('meal-change-$lin'));
+    await _tap(tester, _key('meal-replace-payer-$lin'));
+    expect(_key('meal-replacement-$ming'), findsNothing);
+    await _tap(tester, _key('meal-replacement-$me'));
+    await _show(tester, find.text(r'小林拿到 NT$10'));
+    expect(await _canSave(tester), isTrue);
+    await _cashAmount(tester, 'payer', ming, '700');
+    await _show(tester, find.text('金額剛好，無須找零'));
+    expect(find.text('誰拿了找零？'), findsNothing);
+    expect(await _canSave(tester), isTrue);
+    await _cashAmount(tester, 'payer', ming, '710');
+    await _show(tester, _key('meal-change-$lin'));
+    expect(
+      tester.widget<CheckboxListTile>(_key('meal-change-$lin')).value,
+      isFalse,
+    );
+    expect(await _canSave(tester), isFalse);
+    await _tap(tester, _key('meal-change-$me'));
+    await _tap(tester, _key('meal-save'));
+    final meal = (await repo.load()).quickMeals.single;
+    expect(meal.payments, {me: 50000, ming: 71000});
+    expect(meal.changeReceived, {me: 1000});
+  });
+
   testWidgets('找零可分拿或全給未付款者；調整出席同步清除找零，超分與少分均不可儲存', (tester) async {
     final repo = MemorySplitRepository();
     const a = quickMealSelfId;
@@ -737,10 +821,11 @@ void main() {
       await _tap(tester, _attendee(id));
     }
     await _tap(tester, _payer(a));
+    await _tap(tester, find.text('新增付款人'));
     await _tap(tester, _payer(b));
     await _cashAmount(tester, 'payer', a, '600');
     await _cashAmount(tester, 'payer', b, '1600');
-    await _show(tester, find.text(r'應找 NT$4'));
+    await _show(tester, find.text(r'找零 NT$4'));
     expect(await _canSave(tester), isFalse);
     await _tap(tester, _key('meal-change-$b'));
     await _show(tester, find.text(r'已分配找零 NT$4。'));
@@ -788,6 +873,7 @@ void main() {
       await _tap(tester, _attendee(id));
     }
     await _tap(tester, _payer(a));
+    await _tap(tester, find.text('新增付款人'));
     await _tap(tester, _payer(b));
     await _cashAmount(tester, 'payer', a, '40');
     await _cashAmount(tester, 'payer', b, '60');
@@ -795,6 +881,7 @@ void main() {
     expect(await _canSave(tester), isTrue);
     await _tap(tester, _payer(b));
     expect(await _canSave(tester), isTrue);
+    await _tap(tester, find.text('新增付款人'));
     await _tap(tester, _payer(b));
     expect(await _canSave(tester), isFalse);
     await _cashAmount(tester, 'payer', b, '60');

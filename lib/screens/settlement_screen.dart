@@ -86,29 +86,48 @@ class _SettlementScreenState extends State<SettlementScreen> {
       appBar: AppBar(title: const Text('智慧結算')),
       body: PageBody(
         children: [
-          Text(group.name, style: Theme.of(context).textTheme.headlineSmall),
+          Card(
+            color: Theme.of(context).colorScheme.primaryContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${group.name} · 我的餘額',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  LedgerAmount(
+                    balanceLabel(balances[group.self.id]!),
+                    prominent: true,
+                    color: Theme.of(context).colorScheme.onPrimaryContainer,
+                  ),
+                  if (group.archived) const Text('已封存 · 僅供查閱'),
+                ],
+              ),
+            ),
+          ),
           const SectionTitle('還款建議'),
           if (suggestions.isEmpty)
-            Card(
-              child: ListTile(
-                leading: Icon(
-                  Icons.check_circle_outline,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-                title: const Text('所有帳目已結清'),
-              ),
+            const EmptyCard(
+              Icons.check_circle_outline,
+              '所有帳目已結清',
+              '目前沒有需要還款的成員。',
             )
           else ...[
             for (final t in suggestions)
-              Card(
-                child: ListTile(
-                  title: Text(_direction(group, t.fromId, t.toId)),
-                  subtitle: Text(Money.format(t.amount)),
-                  trailing: group.archived
-                      ? null
-                      : const Icon(Icons.chevron_right),
-                  onTap: group.archived ? null : () => _form(t),
+              ListTile(
+                title: Text(
+                  _direction(group, t.fromId, t.toId),
+                  semanticsLabel:
+                      '${group.member(t.fromId).name}應付給${group.member(t.toId).name}',
                 ),
+                subtitle: LedgerAmount(Money.format(t.amount)),
+                trailing: group.archived
+                    ? null
+                    : const Icon(Icons.chevron_right),
+                onTap: group.archived ? null : () => _form(t),
               ),
             const SizedBox(height: 8),
             if (!group.archived)
@@ -117,6 +136,7 @@ class _SettlementScreenState extends State<SettlementScreen> {
                 icon: const Icon(Icons.add),
                 label: const Text('記錄還款'),
               ),
+            if (!group.archived) const SizedBox(height: 8),
             OutlinedButton.icon(
               onPressed: () => _copy(group, suggestions),
               icon: const Icon(Icons.copy),
@@ -130,13 +150,11 @@ class _SettlementScreenState extends State<SettlementScreen> {
                 for (final m in group.members)
                   ListTile(
                     title: Text(m.name),
-                    subtitle: Text(
+                    subtitle: LedgerAmount(
                       balanceLabel(balances[m.id]!),
-                      style: TextStyle(
-                        color: balanceColor(
-                          Theme.of(context).colorScheme,
-                          balances[m.id]!,
-                        ),
+                      color: balanceColor(
+                        Theme.of(context).colorScheme,
+                        balances[m.id]!,
                       ),
                     ),
                   ),
@@ -145,11 +163,18 @@ class _SettlementScreenState extends State<SettlementScreen> {
           ),
           const SectionTitle('還款紀錄'),
           if (_error != null)
-            Text(
-              _error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
             ),
-          if (group.repayments.isEmpty) const Text('尚無還款紀錄。'),
+          if (group.repayments.isEmpty)
+            const ListTile(
+              leading: Icon(Icons.receipt_long_outlined),
+              title: Text('尚無還款紀錄。'),
+            ),
           for (final payment in group.repayments)
             Card(
               child: ListTile(
@@ -280,9 +305,13 @@ class _RepaymentFormState extends State<_RepaymentForm> {
       body: PageBody(
         children: [
           if (group.archived)
-            const Text('群組已封存')
+            const EmptyCard(Icons.inventory_2_outlined, '群組已封存', '解除封存後即可記錄還款。')
           else if (debtors.isEmpty)
-            const Text('所有帳目已結清')
+            const EmptyCard(
+              Icons.check_circle_outline,
+              '所有帳目已結清',
+              '目前沒有需要還款的成員。',
+            )
           else ...[
             DropdownButtonFormField<String>(
               initialValue: from,
@@ -327,6 +356,8 @@ class _RepaymentFormState extends State<_RepaymentForm> {
             TextFormField(
               controller: _amount,
               readOnly: _busy,
+              style: Theme.of(context).textTheme.titleLarge,
+              textInputAction: TextInputAction.done,
               decoration: InputDecoration(
                 labelText: '還款金額',
                 prefixText: 'NT\$ ',
@@ -357,9 +388,12 @@ class _RepaymentFormState extends State<_RepaymentForm> {
             ),
             const SizedBox(height: 20),
             if (_error != null)
-              Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
               ),
             FilledButton(
               onPressed: _busy || invalid != null || from == null || to == null

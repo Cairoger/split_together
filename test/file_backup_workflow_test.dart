@@ -126,6 +126,7 @@ Future<void> showBackup(
 Future<void> tap(WidgetTester t, String label) async {
   final target = find.text(label);
   await t.ensureVisible(target);
+  await t.pump();
   await t.tap(target);
   await t.pump();
   await t.pump(const Duration(milliseconds: 350));

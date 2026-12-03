@@ -107,19 +107,28 @@ class _CashPeople extends StatelessWidget {
     required this.saving,
     required this.onSelected,
     required this.onAmount,
+    this.bill,
+    this.onReplace,
   });
 
   final Map<String, String> people, drafts, errors;
   final bool isChange, saving;
+  final int? bill;
+  final ValueChanged<String>? onReplace;
   final void Function(String, bool) onSelected;
   final void Function(String, String) onAmount;
 
-  Widget? _amountField(String id, String name) {
+  Widget? _amountField(BuildContext context, String id, String name) {
     if (drafts.length < 2 || !drafts.containsKey(id)) {
       return null;
     }
     return Padding(
-      padding: const EdgeInsetsDirectional.only(start: 16, bottom: 8),
+      // 外框的浮動標籤會繪製於欄位上緣之外；也要保留放大後的空間給展收裁切區。
+      padding: EdgeInsetsDirectional.only(
+        start: 16,
+        top: MediaQuery.textScalerOf(context).scale(12),
+        bottom: 8,
+      ),
       child: TextFormField(
         key: ValueKey('meal-${isChange ? 'change' : 'payer'}-amount-$id'),
         initialValue: drafts[id],
@@ -136,39 +145,68 @@ class _CashPeople extends StatelessWidget {
     );
   }
 
+  Widget _person(BuildContext context, String id, String name) {
+    final selected = drafts.containsKey(id);
+    final singlePayer = !isChange && drafts.length == 1;
+    final tile = CheckboxListTile(
+      key: ValueKey('meal-${isChange ? 'change' : 'payer'}-$id'),
+      controlAffinity: ListTileControlAffinity.leading,
+      contentPadding: EdgeInsets.zero,
+      minTileHeight: 48,
+      selected: selected,
+      selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
+      title: Text(name),
+      subtitle: singlePayer
+          ? LedgerAmount(bill == null ? '先付全額' : '先付全額 ${Money.format(bill!)}')
+          : null,
+      value: selected,
+      onChanged: saving ? null : (yes) => onSelected(id, yes!),
+    );
+    if (onReplace == null) return tile;
+    return Row(
+      children: [
+        Expanded(child: tile),
+        TextButton(
+          key: ValueKey('meal-replace-payer-$id'),
+          onPressed: saving ? null : () => onReplace!(id),
+          child: Semantics(
+            label: '更換付款人$name',
+            excludeSemantics: true,
+            child: const Text('更換'),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return TextFieldTapRegion(
-      child: Column(
-        children: [
-          for (final person in people.entries)
-            Column(
-              key: ValueKey(person.key),
-              children: [
-                CheckboxListTile(
-                  key: ValueKey(
-                    'meal-${isChange ? 'change' : 'payer'}-${person.key}',
-                  ),
-                  controlAffinity: ListTileControlAffinity.leading,
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  title: Text(person.value),
-                  value: drafts.containsKey(person.key),
-                  onChanged: saving
-                      ? null
-                      : (yes) => onSelected(person.key, yes!),
-                ),
-                if (isChange)
-                  _amountField(person.key, person.value) ??
-                      const SizedBox.shrink()
-                else
-                  _CashReveal(
-                    expand: true,
-                    child: _amountField(person.key, person.value),
-                  ),
-              ],
-            ),
-        ],
+      child: Material(
+        type: MaterialType.transparency,
+        clipBehavior: Clip.hardEdge,
+        child: Column(
+          children: [
+            for (final person in people.entries)
+              Column(
+                key: ValueKey(person.key),
+                children: [
+                  if (isChange || drafts.containsKey(person.key))
+                    _person(context, person.key, person.value),
+                  if (isChange)
+                    _amountField(context, person.key, person.value) ??
+                        const SizedBox.shrink()
+                  else
+                    // 保留每位出席者的動畫位置，切回單人時兩個欄位都能收合。
+                    _CashReveal(
+                      key: ValueKey('meal-payment-field-${person.key}'),
+                      expand: true,
+                      child: _amountField(context, person.key, person.value),
+                    ),
+                ],
+              ),
+          ],
+        ),
       ),
     );
   }

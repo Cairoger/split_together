@@ -96,15 +96,18 @@ class _BackupScreenState extends State<BackupScreen> {
         body: PageBody(
           children: [
             if (!widget.picker.isSupported)
-              const Card(
-                child: ListTile(
-                  leading: Icon(Icons.phone_android),
-                  title: Text('檔案備份目前僅支援 Android'),
-                ),
+              const EmptyCard(
+                Icons.file_present_outlined,
+                '檔案備份目前僅支援 Android',
+                '可在 Android 裝置上的設定匯出或還原帳本。',
               )
             else ...[
               const SectionTitle('手動檔案備份'),
-              const Text('備份檔是未加密的 JSON，內含姓名、金額及備註，請妥善保存。銀行收款欄位與裝置設定不會匯出。'),
+              const ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.file_present_outlined),
+                title: Text('備份檔是未加密的 JSON，內含姓名、金額及備註，請妥善保存。銀行收款欄位與裝置設定不會匯出。'),
+              ),
               const SizedBox(height: 12),
               FilledButton.icon(
                 onPressed: enabled ? () => _run('匯出中…', _export) : null,
@@ -112,7 +115,9 @@ class _BackupScreenState extends State<BackupScreen> {
                 label: const Text('匯出備份檔'),
               ),
               const SizedBox(height: 12),
+              const SectionTitle('換機還原'),
               const Text('一般版與 Preview 可互相還原相容的備份檔。請在空帳本選檔，再核對備份日期及筆數。'),
+              const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: enabled ? () => _run('準備還原…', _restore) : null,
                 icon: const Icon(Icons.restore_outlined),
@@ -120,7 +125,7 @@ class _BackupScreenState extends State<BackupScreen> {
               ),
               if (activity != null) ...[
                 const LinearProgressIndicator(),
-                Text(activity!),
+                Semantics(liveRegion: true, child: Text(activity!)),
               ],
               if (message != null)
                 Semantics(

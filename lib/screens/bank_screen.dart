@@ -160,9 +160,6 @@ class _BankAppScreenState extends State<BankAppScreen> {
                                 : () => setState(search.clear),
                             icon: const Icon(Icons.clear),
                           ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                    ),
                   ),
                 ),
               ),
@@ -179,22 +176,28 @@ class _BankAppScreenState extends State<BankAppScreen> {
                   future: installed,
                   builder: (context, snapshot) {
                     if (snapshot.connectionState != ConnectionState.done) {
-                      return const Center(child: CircularProgressIndicator());
+                      return const Center(
+                        child: CircularProgressIndicator(
+                          semanticsLabel: '正在讀取已安裝的 App',
+                        ),
+                      );
                     }
                     if (snapshot.hasError) {
-                      return Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Text('無法讀取已安裝的 App。'),
-                            TextButton(
+                      return ListView(
+                        padding: LedgerStyle.pagePadding,
+                        children: [
+                          EmptyCard(
+                            Icons.error_outline,
+                            '無法讀取已安裝的 App。',
+                            '請重試以重新載入清單。',
+                            action: OutlinedButton(
                               onPressed: () => setState(() {
                                 installed = BankLauncher.listAndroidApps();
                               }),
                               child: const Text('重試'),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       );
                     }
                     final apps = snapshot.requireData;
@@ -226,10 +229,15 @@ class _BankAppScreenState extends State<BankAppScreen> {
                       if (others.isNotEmpty) ...['其他已安裝的 App', ...others],
                     ];
                     if (rows.isEmpty) {
-                      return Center(
-                        child: Text(
-                          apps.isEmpty ? '沒有可選擇的 App。' : '找不到符合的 App。',
-                        ),
+                      return ListView(
+                        padding: LedgerStyle.pagePadding,
+                        children: [
+                          EmptyCard(
+                            Icons.search_off,
+                            apps.isEmpty ? '沒有可選擇的 App。' : '找不到符合的 App。',
+                            apps.isEmpty ? '安裝轉帳 App 後可回來選擇。' : '請試試其他名稱。',
+                          ),
+                        ],
                       );
                     }
                     return ListView.builder(
@@ -253,11 +261,11 @@ class _BankAppScreenState extends State<BankAppScreen> {
                         return ListTile(
                           key: ValueKey(app.id),
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
+                            borderRadius: LedgerStyle.fieldRadius,
                           ),
                           selected: selected,
-                          selectedTileColor: colors.secondaryContainer,
-                          selectedColor: colors.onSecondaryContainer,
+                          selectedTileColor: colors.primaryContainer,
+                          selectedColor: colors.onPrimaryContainer,
                           leading: _InstalledAppIcon(id: app.id),
                           title: Text(
                             app.label,
@@ -355,9 +363,12 @@ class _BankAppScreenState extends State<BankAppScreen> {
               child: const Text('清除預設選擇'),
             ),
           if (error != null)
-            Text(
-              error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
             ),
         ],
       ),

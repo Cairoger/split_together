@@ -51,16 +51,17 @@ class _SplitTogetherAppState extends State<SplitTogetherApp> {
                         ? const CircularProgressIndicator(
                             semanticsLabel: '正在讀取帳本',
                           )
-                        : Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Text('無法讀取本機帳本'),
-                              Text(errorMessage(c.error!)),
-                              FilledButton(
+                        : SingleChildScrollView(
+                            padding: LedgerStyle.inset,
+                            child: EmptyCard(
+                              Icons.error_outline,
+                              '無法讀取本機帳本',
+                              errorMessage(c.error!),
+                              action: FilledButton(
                                 onPressed: c.initialize,
                                 child: const Text('重新讀取'),
                               ),
-                            ],
+                            ),
                           ),
                   ),
                 ),

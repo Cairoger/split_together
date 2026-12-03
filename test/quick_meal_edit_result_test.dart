@@ -90,15 +90,15 @@ void main() {
     await tap(t, find.text('全部聚餐紀錄'));
     final tile = key('meal-history-$id');
     await tap(t, tile);
-    expect(find.text(r'你應收 NT$51'), findsOneWidget);
+    expect(find.text(r'這餐你應收 NT$51'), findsOneWidget);
     await tap(t, find.text('編輯這餐'));
     await tap(t, key('meal-change-$b'));
     await tap(t, key('meal-change-$self'));
     await submit(t);
 
     expect(find.text(reminder), findsOneWidget);
-    expect(find.text(r'你應收 NT$47'), findsOneWidget);
-    expect(find.text(r'你應收 NT$51'), findsNothing);
+    expect(find.text(r'這餐你應收 NT$47'), findsOneWidget);
+    expect(find.text(r'這餐你應收 NT$51'), findsNothing);
     expect(shared, isEmpty);
     expect(copied, isEmpty);
     final data = await repo.load();
@@ -116,7 +116,7 @@ void main() {
     await back(t);
     expect(tile, findsOneWidget);
     await tap(t, tile);
-    expect(find.text(r'你應收 NT$47'), findsOneWidget);
+    expect(find.text(r'這餐你應收 NT$47'), findsOneWidget);
   });
 
   testWidgets('從我的支出修改帳單，返回清單只保留原日期的一筆新版份額', (t) async {

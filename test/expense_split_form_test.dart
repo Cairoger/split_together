@@ -102,6 +102,110 @@ Future<void> _openSaved(WidgetTester tester, String title) async {
 }
 
 void main() {
+  testWidgets('窄螢幕大字體與長姓名仍可操作分攤，螢幕報讀說明超額及如何修正', (tester) async {
+    const friendName = '阿明和大學同學一起回台南吃飯';
+    final repo = MemorySplitRepository();
+    await repo.setAppearance(AppAppearance.dark);
+    await repo.createGroup('週末', '聚餐', [friendName, '小安']);
+    final group = (await repo.load()).groups.single;
+    final ids = group.members.map((m) => m.id).toList();
+    await _launch(tester, repo, size: const Size(320, 540), scale: 1.6);
+    await _tap(tester, find.text('新增消費'));
+    await _enter(tester, _key('expense-title'), '多人聚餐');
+    final amount = _key('expense-amount');
+    await _enter(tester, amount, '99999999.99');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 192);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    await _show(tester, _key('expense-save'));
+    expect(_key('expense-save').hitTestable(), findsOneWidget);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+
+    await _mode(tester, 'percent');
+    for (final (index, value) in ['50', '35', '20'].indexed) {
+      await _precise(tester, 'percent-value-${ids[index]}', value);
+    }
+    await _show(tester, _key('percent-donut'));
+    expect(find.bySemanticsLabel(RegExp('超出 5%，請從任一人減少共 5%')), findsOneWidget);
+    expect(find.text('請從任一人減少共 5%'), findsOneWidget);
+    expect(await _canSave(tester), isFalse);
+    expect((await repo.load()).groups.single.expenses, isEmpty);
+
+    await _mode(tester, 'weight');
+    final friend = group.members.singleWhere((m) => m.name == friendName);
+    final add = _key('weight-plus-${friend.id}');
+    await _show(tester, add);
+    expect(tester.getSize(add).shortestSide, greaterThanOrEqualTo(48));
+    expect(tester.getSemantics(add).tooltip, contains(friendName));
+    await _tap(tester, add);
+    await _tap(tester, _key('expense-save'));
+    final saved = (await repo.load()).groups.single.expenses.single;
+    expect(saved.amount, Money.maxMinor);
+    expect(saved.shares.values.reduce((a, b) => a + b), saved.amount);
+
+    await _tap(tester, find.text('週末'));
+    await _tap(tester, find.text('成員管理'));
+    final memberMenu = find.byTooltip('$friendName的成員選項');
+    await _show(tester, memberMenu);
+    expect(tester.getSize(memberMenu).shortestSide, greaterThanOrEqualTo(48));
+    await _tap(tester, find.byType(BackButton));
+    await _tap(tester, find.text('智慧結算'));
+    final direction = find.text('$friendName → 我');
+    await _show(tester, direction);
+    expect(find.bySemanticsLabel(RegExp('$friendName應付給我')), findsOneWidget);
+    await _tap(tester, direction);
+    expect(find.text('記錄還款'), findsOneWidget);
+    await _tap(tester, find.byType(BackButton));
+    expect(find.text('智慧結算'), findsOneWidget);
+    expect((await repo.load()).groups.single.repayments, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('窄螢幕大字能返回日期選擇和成員改名對話框，取消保留原資料', (tester) async {
+    final repo = MemorySplitRepository();
+    await repo.createGroup('週末', '聚餐', ['小安']);
+    await _launch(tester, repo, size: const Size(320, 540), scale: 1.6);
+    await _newExpense(tester);
+    await _tap(tester, _key('expense-more'));
+    final dateButton = find.widgetWithText(
+      OutlinedButton,
+      '消費日期　${shortDate(DateTime.now())}',
+    );
+    await _tap(tester, dateButton);
+    expect(find.text('選擇消費日期'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(dateButton, findsOneWidget);
+    await _tap(tester, find.byType(BackButton));
+
+    await _tap(tester, find.text('週末'));
+    await _tap(tester, find.text('成員管理'));
+    await _tap(tester, find.byTooltip('小安的成員選項'));
+    await _tap(tester, find.text('重新命名'));
+    final dialog = find.byType(AlertDialog);
+    final nameField = find.descendant(
+      of: dialog,
+      matching: find.byType(TextFormField),
+    );
+    await tester.enterText(nameField, '臨時改名測試');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 192);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    final cancel = find.descendant(
+      of: dialog,
+      matching: find.widgetWithText(TextButton, '取消'),
+    );
+    expect(cancel.hitTestable(), findsOneWidget);
+    expect(tester.getSize(cancel).shortestSide, greaterThanOrEqualTo(48));
+    await tester.tap(cancel);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(find.text('小安'), findsOneWidget);
+    expect((await repo.load()).groups.single.expenses, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('按份數分會即時重算每人金額，大份數可精確輸入並在上下限停用按鈕', (tester) async {
     final repo = MemorySplitRepository();
     await repo.createGroup('週末', '聚餐', ['小安', '小林']);

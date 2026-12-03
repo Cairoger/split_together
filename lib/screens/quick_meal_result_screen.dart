@@ -57,7 +57,9 @@ class QuickMealResultScreen extends StatelessWidget {
         .where((saved) => saved.id == meal.id)
         .firstOrNull;
     final current = savedMeal ?? meal;
-    final selfCollects = (current.balances[quickMealSelfId] ?? 0) > 0;
+    final shareFirst =
+        current.transfers.any((t) => t.toId == quickMealSelfId) &&
+        !current.transfers.any((t) => t.fromId == quickMealSelfId);
     return Scaffold(
       appBar: AppBar(
         title: const Text('聚餐分帳結果'),
@@ -73,14 +75,20 @@ class QuickMealResultScreen extends StatelessWidget {
         children: [
           _PersonalSummary(
             meal: current,
-            onShare: selfCollects ? () => _share(context, current) : null,
+            saved: savedMeal != null,
+            onShare: shareFirst ? () => _share(context, current) : null,
           ),
           const SizedBox(height: 12),
+          if (savedMeal != null && savedMeal.selfShare > 0)
+            _PersonalExpenseAction(
+              key: ValueKey(savedMeal.id),
+              meal: savedMeal,
+            ),
           Wrap(
             spacing: 8,
             runSpacing: 6,
             children: [
-              if (!selfCollects)
+              if (!shareFirst)
                 OutlinedButton.icon(
                   key: const ValueKey('meal-share-list'),
                   onPressed: () => _share(context, current),
@@ -94,17 +102,7 @@ class QuickMealResultScreen extends StatelessWidget {
               ),
             ],
           ),
-          if (savedMeal != null && savedMeal.selfShare > 0)
-            _PersonalExpenseAction(
-              key: ValueKey(savedMeal.id),
-              meal: savedMeal,
-            ),
           MealBreakdown(meal: current),
-          const SizedBox(height: 12),
-          Text(
-            _mealDate(current.createdAt),
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
         ],
       ),
     );
@@ -150,24 +148,33 @@ class _PersonalExpenseActionState extends State<_PersonalExpenseAction> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      if (widget.meal.recordedAsPersonalExpense)
-        Wrap(
-          spacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Semantics(liveRegion: true, child: const Text('已記入我的支出')),
-            TextButton(
-              onPressed: _busy ? null : () => _record(false),
-              child: const Text('取消記帳'),
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 4,
+        children: [
+          LedgerAmount('你的餐費 ${Money.format(widget.meal.selfShare)}'),
+          if (widget.meal.recordedAsPersonalExpense)
+            Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Semantics(liveRegion: true, child: const Text('已記入我的支出')),
+                TextButton(
+                  onPressed: _busy ? null : () => _record(false),
+                  child: const Text('取消記帳'),
+                ),
+              ],
+            )
+          else
+            OutlinedButton.icon(
+              onPressed: _busy ? null : () => _record(true),
+              icon: const Icon(Icons.receipt_long_outlined),
+              label: const Text('記入我的支出'),
             ),
-          ],
-        )
-      else
-        OutlinedButton.icon(
-          onPressed: _busy ? null : () => _record(true),
-          icon: const Icon(Icons.receipt_long_outlined),
-          label: Text('記入我的支出 · ${Money.format(widget.meal.selfShare)}'),
-        ),
+        ],
+      ),
       if (_error != null)
         Semantics(
           liveRegion: true,
@@ -185,31 +192,42 @@ class _PersonalSummary extends StatelessWidget {
     required this.meal,
     this.onShare,
     this.example = false,
+    this.saved = false,
   });
   final QuickMeal meal;
   final VoidCallback? onShare;
-  final bool example;
+  final bool example, saved;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final balance = meal.balances[quickMealSelfId] ?? 0;
     final transfers = meal.transfers;
     final outgoing = transfers
         .where((t) => t.fromId == quickMealSelfId)
         .toList();
-    final incoming = transfers.where((t) => t.toId == quickMealSelfId);
+    final incoming = transfers.where((t) => t.toId == quickMealSelfId).toList();
+    final outgoingTotal = outgoing.fold<int>(0, (sum, t) => sum + t.amount);
+    final incomingTotal = incoming.fold<int>(0, (sum, t) => sum + t.amount);
     final hasBankEntry =
         !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS);
-    final title = switch (outgoing.length) {
-      1 =>
-        '你要轉給${meal.people[outgoing.single.toId]} ${Money.format(outgoing.single.amount)}',
-      > 1 => '你要轉出 ${Money.format(-balance)}',
-      _ when balance > 0 => '你應收 ${Money.format(balance)}',
-      _ => '這餐你不用轉帳',
-    };
+    final recipient = outgoing.length == 1
+        ? meal.people[outgoing.single.toId]
+        : null;
+    // 長姓名置於金額下方，放大字體時也能先看到要付多少。
+    final nameInHeading =
+        recipient != null &&
+        recipient.characters.length <= 12 &&
+        !(MediaQuery.sizeOf(context).width < 400 &&
+            MediaQuery.textScalerOf(context).scale(20) > 28);
+    final foreground = theme.colorScheme.onPrimaryContainer;
+    Widget heading(String text, {required bool first}) => Semantics(
+      container: true,
+      header: true,
+      key: first ? const ValueKey('meal-personal-summary') : null,
+      child: LedgerAmount(text, prominent: true, color: foreground),
+    );
     return Card(
       color: theme.colorScheme.primaryContainer,
       child: Padding(
@@ -217,39 +235,66 @@ class _PersonalSummary extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (!example) ...[
-              Text(
-                '已儲存',
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: theme.colorScheme.onPrimaryContainer,
-                ),
+            if (outgoing.isNotEmpty) ...[
+              heading(
+                nameInHeading
+                    ? '你要轉給$recipient ${Money.format(outgoingTotal)}'
+                    : '你要轉出 ${Money.format(outgoingTotal)}',
+                first: true,
               ),
-              const SizedBox(height: 4),
+              if (!nameInHeading)
+                for (final transfer in outgoing)
+                  Text(
+                    '轉給${meal.people[transfer.toId]} ${Money.format(transfer.amount)}',
+                  ),
             ],
-            Text(
-              title,
-              key: const ValueKey('meal-personal-summary'),
-              style: theme.textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.bold,
-                color: theme.colorScheme.onPrimaryContainer,
+            if (incoming.isNotEmpty) ...[
+              if (outgoing.isNotEmpty) const SizedBox(height: 12),
+              heading(
+                '這餐你應收 ${Money.format(incomingTotal)}',
+                first: outgoing.isEmpty,
               ),
-            ),
-            for (final transfer in incoming)
-              Text(
-                '${meal.people[transfer.fromId]} 要轉給你 ${Money.format(transfer.amount)}',
-              ),
-            if (outgoing.length > 1)
-              for (final transfer in outgoing)
+              for (final transfer in incoming)
                 Text(
-                  '轉給${meal.people[transfer.toId]} ${Money.format(transfer.amount)}',
+                  '${meal.people[transfer.fromId]} 要轉給你 ${Money.format(transfer.amount)}',
                 ),
-            const SizedBox(height: 8),
+            ],
+            if (outgoing.isEmpty && incoming.isEmpty) ...[
+              heading('這餐你不用轉帳', first: true),
+              Text('應轉金額 ${Money.format(0)}'),
+            ],
+            const SizedBox(height: 12),
             Text(
               '本餐 ${Money.format(meal.total)} · ${meal.people.length} 人平分 · ${meal.payerNames} 先付',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onPrimaryContainer,
-              ),
+              style: theme.textTheme.bodyMedium?.copyWith(color: foreground),
             ),
+            if (saved)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Wrap(
+                  spacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.check_circle_outline,
+                      size: 18,
+                      color: foreground,
+                    ),
+                    Text(
+                      '已儲存',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        color: foreground,
+                      ),
+                    ),
+                    Text(
+                      _mealDate(meal.createdAt),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: foreground,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (outgoing.isNotEmpty && (example || hasBankEntry)) ...[
               const SizedBox(height: 16),
               if (example) ...[
@@ -382,7 +427,7 @@ class _MealBankActionsState extends State<_MealBankActions> {
           label: Text(launchLabel),
         ),
         const SizedBox(height: 6),
-        const Text('請在轉帳 App 確認並完成付款。'),
+        const Text('請到轉帳 App 確認付款。開啟 App 不會登記還款。'),
         const SizedBox(height: 8),
         for (final recipient in widget.recipients.entries)
           _recipientAccount(recipient, data.friends),
@@ -420,52 +465,60 @@ class _MealBankActionsState extends State<_MealBankActions> {
 }
 
 class MealBreakdown extends StatelessWidget {
-  const MealBreakdown({super.key, required this.meal});
+  const MealBreakdown({
+    super.key,
+    required this.meal,
+    this.insidePreview = false,
+  });
 
   final QuickMeal meal;
+  final bool insidePreview;
 
   @override
   Widget build(BuildContext context) {
     final transfers = meal.transfers;
     final balances = meal.balances;
     final showCashDetails =
-        meal.payments.length > 1 || meal.changeReceived.isNotEmpty;
+        !insidePreview ||
+        meal.payments.length > 1 ||
+        meal.changeReceived.isNotEmpty;
+    final shares = [
+      for (final person in meal.people.entries)
+        _AmountLine(
+          key: ValueKey('meal-share-${person.key}'),
+          label: person.value,
+          amount: meal.shares[person.key]!,
+          detail: showCashDetails
+              ? _cashDetails(person.key, balances[person.key]!)
+              : null,
+        ),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SectionTitle('每人分攤'),
-        Card(
-          child: Column(
-            children: [
-              for (final person in meal.people.entries)
-                _AmountLine(
-                  key: ValueKey('meal-share-${person.key}'),
-                  label: person.value,
-                  amount: meal.shares[person.key]!,
-                  detail: showCashDetails
-                      ? _cashDetails(person.key, balances[person.key]!)
-                      : null,
-                ),
-            ],
-          ),
-        ),
+        if (insidePreview) ...[const SectionTitle('每人分攤'), ...shares],
         const SectionTitle('全桌應轉清單'),
         if (transfers.isEmpty)
           const Text('這一餐沒有需要轉帳的款項。')
         else
-          Card(
-            child: Column(
-              children: [
-                for (final transfer in transfers)
-                  _AmountLine(
-                    key: ValueKey((transfer.fromId, transfer.toId)),
-                    label:
-                        '${meal.people[transfer.fromId]} → ${meal.people[transfer.toId]}',
-                    amount: transfer.amount,
-                  ),
-              ],
+          for (final transfer in transfers)
+            _AmountLine(
+              key: ValueKey((transfer.fromId, transfer.toId)),
+              label:
+                  '${meal.people[transfer.fromId]} → ${meal.people[transfer.toId]}',
+              spokenLabel:
+                  '${meal.people[transfer.fromId]}轉給${meal.people[transfer.toId]}',
+              amount: transfer.amount,
             ),
+        if (!insidePreview) ...[
+          const SizedBox(height: 12),
+          ExpansionTile(
+            key: const PageStorageKey<String>('meal-share-details'),
+            title: const Text('實付與找零明細'),
+            subtitle: const Text('查看每人分攤、交付、找零與實墊金額'),
+            children: shares,
           ),
+        ],
       ],
     );
   }
@@ -487,35 +540,35 @@ class _AmountLine extends StatelessWidget {
     required this.label,
     required this.amount,
     this.detail,
+    this.spokenLabel,
   });
   final String label;
   final int amount;
-  final String? detail;
+  final String? detail, spokenLabel;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-    child: SizedBox(
-      width: double.infinity,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            spacing: 14,
-            runSpacing: 2,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(label),
-              Text(
-                Money.format(amount),
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ],
-          ),
-          if (detail != null)
-            Text(detail!, style: Theme.of(context).textTheme.bodySmall),
-        ],
+  Widget build(BuildContext context) => MergeSemantics(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: SizedBox(
+        width: double.infinity,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 14,
+              runSpacing: 2,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(label, semanticsLabel: spokenLabel),
+                LedgerAmount(Money.format(amount)),
+              ],
+            ),
+            if (detail != null)
+              Text(detail!, style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
       ),
     ),
   );
@@ -556,16 +609,21 @@ class QuickMealHistoryTile extends StatelessWidget {
   final QuickMeal meal;
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: ListTile(
-      key: ValueKey('meal-history-${meal.id}'),
-      title: Text('${Money.format(meal.total)} · ${meal.people.length} 人平分'),
-      subtitle: Text(
-        '${_mealDate(meal.createdAt)}\n${meal.payerNames} 先付 · 已儲存',
+  Widget build(BuildContext context) => Column(
+    children: [
+      ListTile(
+        key: ValueKey('meal-history-${meal.id}'),
+        title: LedgerAmount(
+          '${Money.format(meal.total)} · ${meal.people.length} 人平分',
+        ),
+        subtitle: Text(
+          '${_mealDate(meal.createdAt)}\n${meal.payerNames} 先付 · 已儲存',
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => openPage<void>(context, QuickMealResultScreen(meal: meal)),
       ),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => openPage<void>(context, QuickMealResultScreen(meal: meal)),
-    ),
+      const Divider(height: 1),
+    ],
   );
 }
 
@@ -628,8 +686,8 @@ class _QuickMealExampleScreenState extends State<QuickMealExampleScreen> {
               children: [
                 _AmountLine(label: '帳單總額', amount: _example.total),
                 const Divider(height: 1),
-                const ListTile(title: Text('今天有哪些人'), trailing: Text('我、小林')),
-                const ListTile(title: Text('誰先付'), trailing: Text('小林')),
+                const ListTile(title: Text('今天有哪些人'), subtitle: Text('我、小林')),
+                const ListTile(title: Text('誰先付'), subtitle: Text('小林')),
               ],
             ),
           ),

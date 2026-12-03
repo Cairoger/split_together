@@ -13,9 +13,11 @@ class PersonalExpensesView extends StatelessWidget {
     final now = DateTime.now();
     final expenses = AppScope.of(context).data.personalExpenses(now);
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return PageBody(
       children: [
         Card(
+          color: colors.primaryContainer,
           child: Padding(
             padding: const EdgeInsets.all(20),
             child: Column(
@@ -23,12 +25,15 @@ class PersonalExpensesView extends StatelessWidget {
               children: [
                 Text(
                   '本月總額 · ${now.year} 年 ${now.month} 月',
-                  style: theme.textTheme.titleMedium,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: colors.onPrimaryContainer,
+                  ),
                 ),
                 const SizedBox(height: 8),
-                Text(
+                LedgerAmount(
                   Money.format(expenses.monthTotal),
-                  style: theme.textTheme.headlineMedium,
+                  prominent: true,
+                  color: colors.onPrimaryContainer,
                 ),
               ],
             ),
@@ -51,10 +56,7 @@ class PersonalExpensesView extends StatelessWidget {
                 spacing: 8,
                 children: [
                   const Text('快速聚餐'),
-                  Text(
-                    Money.format(meal.selfShare),
-                    style: theme.textTheme.titleMedium,
-                  ),
+                  LedgerAmount(Money.format(meal.selfShare)),
                 ],
               ),
               subtitle: Text('${shortDate(meal.createdAt)} · 餐飲'),

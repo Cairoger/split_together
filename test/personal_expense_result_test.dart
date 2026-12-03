@@ -37,6 +37,15 @@ QuickMeal _dinner(bool selfPaid) => QuickMeal(
 );
 
 Future<void> _tap(WidgetTester tester, Finder finder) async {
+  if (finder.evaluate().isEmpty) {
+    final list = find
+        .descendant(
+          of: find.byType(ListView).first,
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(finder, 160, scrollable: list);
+  }
   await Scrollable.ensureVisible(tester.element(finder), alignment: 0.5);
   await tester.pumpAndSettle();
   await tester.tap(finder);
@@ -53,12 +62,12 @@ Future<void> _openHistory(
 }
 
 void main() {
-  final record = find.text(r'記入我的支出 · NT$300');
+  final record = find.text('記入我的支出');
   final recorded = find.text('已記入我的支出');
   final undo = find.text('取消記帳');
 
   for (final selfPaid in [true, false]) {
-    final summary = selfPaid ? r'你應收 NT$900' : r'你要轉給小林 NT$300';
+    final summary = selfPaid ? r'這餐你應收 NT$900' : r'你要轉給小林 NT$300';
     testWidgets('$summary，歷史結果只記錄自己的三百元，取消後仍可回看', (tester) async {
       final repo = _ControlledRepository();
       await repo.saveQuickMeal(_dinner(selfPaid));
@@ -67,6 +76,7 @@ void main() {
       await _tap(tester, entry);
       expect(find.text(summary), findsOneWidget);
       expect(recorded, findsNothing);
+      expect(find.text(r'你的餐費 NT$300'), findsOneWidget);
 
       repo.pending = Completer<void>();
       await tester.ensureVisible(record);
@@ -91,6 +101,7 @@ void main() {
       await _tap(tester, find.byType(BackButton));
       await _tap(tester, entry);
       expect(recorded, findsOneWidget);
+      expect(find.text(r'你的餐費 NT$300'), findsOneWidget);
       await _tap(tester, undo);
       expect(recorded, findsNothing);
       expect(record, findsOneWidget);
@@ -105,7 +116,7 @@ void main() {
     });
   }
 
-  testWidgets('深色窄畫面的記帳按鈕顯示原餐保存的尾數', (tester) async {
+  testWidgets('深色窄畫面的餐費顯示原餐保存的尾數', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 720);
     tester.platformDispatcher.textScaleFactorTestValue = 1.6;
@@ -129,8 +140,9 @@ void main() {
 
     await _openHistory(tester, repo);
     await _tap(tester, find.byKey(const ValueKey('meal-history-rounded')));
-    final exactAmount = find.text(r'記入我的支出 · NT$333.34');
-    await _tap(tester, exactAmount);
+    final exactAmount = find.text(r'你的餐費 NT$333.34');
+    await _tap(tester, record);
+    expect(exactAmount, findsOneWidget);
     expect(recorded, findsOneWidget);
     expect((await repo.load()).quickMeals.single.selfShare, 33334);
     await _tap(tester, undo);

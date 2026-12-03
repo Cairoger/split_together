@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'app_theme.dart';
 import 'domain.dart';
+
+export 'app_theme.dart' show LedgerStyle;
 
 export 'domain.dart' show shortDate;
 
@@ -35,6 +38,7 @@ Future<bool> confirmAction(
     await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: Text(message),
         actions: [
@@ -72,7 +76,7 @@ class PageBody extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+          padding: LedgerStyle.pagePadding,
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           children: children,
         ),
@@ -87,13 +91,44 @@ class SectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 22, bottom: 10),
-    child: Text(
-      text,
-      style: Theme.of(context).textTheme.titleMedium
-          ?.copyWith(fontWeight: FontWeight.bold),
+    padding: const EdgeInsets.only(top: 16, bottom: 8),
+    child: Semantics(
+      header: true,
+      child: Text(
+        text,
+        style: Theme.of(context).textTheme.titleMedium
+            ?.copyWith(fontWeight: FontWeight.w700),
+      ),
     ),
   );
+}
+
+class LedgerAmount extends StatelessWidget {
+  const LedgerAmount(
+    this.text, {
+    super.key,
+    this.prominent = false,
+    this.color,
+  });
+  final String text;
+  final bool prominent;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final typography = Theme.of(context).textTheme;
+    final style = prominent
+        ? typography.headlineMedium
+        : typography.titleMedium;
+    return Text(
+      text,
+      style: style?.copyWith(
+        fontWeight: FontWeight.w700,
+        fontFeatures: const [FontFeature.tabularFigures()],
+        color: color,
+      ),
+    );
+  }
 }
 
 class EmptyCard extends StatelessWidget {
@@ -111,13 +146,15 @@ class EmptyCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Card(
     child: Padding(
-      padding: const EdgeInsets.all(24),
+      padding: LedgerStyle.inset,
       child: Column(
         children: [
-          CircleAvatar(
-            backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-            foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
-            child: Icon(icon),
+          ExcludeSemantics(
+            child: Icon(
+              icon,
+              size: 30,
+              color: Theme.of(context).colorScheme.primary,
+            ),
           ),
           const SizedBox(height: 12),
           Text(

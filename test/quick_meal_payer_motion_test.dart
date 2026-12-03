@@ -38,53 +38,55 @@ Future<({String lin, String chen})> _openMeal(WidgetTester tester) async {
   return (lin: lin, chen: chen);
 }
 
+Future<void> _addPayer(WidgetTester tester, String id) async {
+  await tester.tap(find.text('新增付款人'));
+  await tester.pump();
+  await tester.tap(_payer(id));
+  await tester.pump();
+}
+
+double _visibleHeight(WidgetTester tester, String id) {
+  final field = _amount(id);
+  if (field.evaluate().isEmpty) return 0;
+  final clip = find.ancestor(of: field, matching: find.byType(SizeTransition));
+  return tester.getSize(clip.first).height;
+}
+
 void main() {
   testWidgets('第二位付款人勾選及取消後，兩個金額欄會在 180 ms 內展開及收合', (tester) async {
     final people = await _openMeal(tester);
-    final rows = [quickMealSelfId, people.lin, people.chen]
-      ..sort(
-        (a, b) => tester
-            .getTopLeft(_payer(a))
-            .dy
-            .compareTo(tester.getTopLeft(_payer(b)).dy),
-      );
-    expect(rows.first, quickMealSelfId);
-    final payers = rows.take(2).toList();
-    double gap(int row) =>
-        tester.getTopLeft(_payer(rows[row + 1])).dy -
-        tester.getTopLeft(_payer(rows[row])).dy;
-    final single = [gap(0), gap(1)];
+    final payers = [quickMealSelfId, people.lin];
+    expect(_payer(people.lin), findsNothing);
     for (final id in payers) {
       expect(_amount(id), findsNothing);
     }
     expect(_canSave(tester), isTrue);
-    await tester.tap(_payer(payers.last));
-    await tester.pump();
+    await _addPayer(tester, people.lin);
     expect(_canSave(tester), isFalse);
 
     await tester.pump(const Duration(milliseconds: 90));
-    final opening = [gap(0), gap(1)];
+    final opening = {for (final id in payers) id: _visibleHeight(tester, id)};
     await tester.pump(const Duration(milliseconds: 90));
-    final expanded = [gap(0), gap(1)];
+    final expanded = {for (final id in payers) id: _visibleHeight(tester, id)};
     await tester.pump(const Duration(milliseconds: 90));
-    for (var i = 0; i < payers.length; i++) {
-      expect(opening[i], greaterThan(single[i]));
-      expect(opening[i], lessThan(expanded[i]));
-      expect(gap(i), expanded[i]);
+    for (final id in payers) {
+      expect(opening[id], greaterThan(0));
+      expect(opening[id], lessThan(expanded[id]!));
+      expect(_visibleHeight(tester, id), expanded[id]);
     }
 
-    await tester.tap(_payer(payers.last));
+    await tester.tap(_payer(people.lin));
     await tester.pump();
     expect(_canSave(tester), isTrue);
     await tester.pump(const Duration(milliseconds: 90));
-    for (var i = 0; i < payers.length; i++) {
-      expect(gap(i), greaterThan(single[i]));
-      expect(gap(i), lessThan(expanded[i]));
+    for (final id in payers) {
+      expect(_visibleHeight(tester, id), greaterThan(0));
+      expect(_visibleHeight(tester, id), lessThan(expanded[id]!));
+      expect(_amount(id).hitTestable(), findsNothing);
     }
     await tester.pump(const Duration(milliseconds: 90));
-    for (var i = 0; i < payers.length; i++) {
-      expect(gap(i), single[i]);
-      expect(_amount(payers[i]).hitTestable(), findsNothing);
+    for (final id in payers) {
+      expect(_visibleHeight(tester, id), 0);
     }
     await tester.pumpAndSettle();
     for (final id in payers) {
@@ -95,7 +97,7 @@ void main() {
   testWidgets('切換第三位付款人會保留輸入框的文字、焦點、選取範圍和游標', (tester) async {
     final people = await _openMeal(tester);
     const self = quickMealSelfId;
-    await tester.tap(_payer(people.lin));
+    await _addPayer(tester, people.lin);
     await tester.pumpAndSettle();
     await tester.enterText(_amount(people.lin), '1600');
     await tester.enterText(_amount(self), '600.25');
@@ -115,8 +117,7 @@ void main() {
 
     const selection = TextSelection(baseOffset: 1, extentOffset: 3);
     controller.selection = selection;
-    await tester.tap(_payer(people.chen));
-    await tester.pump();
+    await _addPayer(tester, people.chen);
     await tester.pump(const Duration(milliseconds: 60));
     expectInput(selection);
 
@@ -138,7 +139,7 @@ void main() {
     await tester.pump();
     expect(_canSave(tester), isTrue);
     await tester.pump(const Duration(milliseconds: 60));
-    await tester.tap(_payer(people.lin));
+    await _addPayer(tester, people.lin);
     await tester.pumpAndSettle();
     expect(_editable(tester, self).controller.text, isEmpty);
     expect(_editable(tester, people.lin).controller.text, isEmpty);
@@ -150,20 +151,24 @@ void main() {
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     final people = await _openMeal(tester);
-    double rowGap() =>
-        (tester.getTopLeft(_payer(people.lin)) -
-                tester.getTopLeft(_payer(quickMealSelfId)))
-            .dy;
-    final single = rowGap();
-    await tester.tap(_payer(people.lin));
-    await tester.pump();
-    final expanded = rowGap();
-    expect(expanded, greaterThan(single));
+    final payers = [quickMealSelfId, people.lin];
+    await _addPayer(tester, people.lin);
+    final heights = {
+      for (final id in payers) id: tester.getSize(_amount(id)).height,
+    };
+    for (final id in payers) {
+      expect(_amount(id).hitTestable(), findsOneWidget);
+      expect(
+        find.ancestor(of: _amount(id), matching: find.byType(SizeTransition)),
+        findsNothing,
+      );
+    }
     await tester.pump(const Duration(milliseconds: 180));
-    expect(rowGap(), expanded);
+    for (final id in payers) {
+      expect(tester.getSize(_amount(id)).height, heights[id]);
+    }
     await tester.tap(_payer(people.lin));
     await tester.pump();
-    expect(rowGap(), single);
     expect(_amount(quickMealSelfId), findsNothing);
     expect(_amount(people.lin), findsNothing);
     expect(_canSave(tester), isTrue);

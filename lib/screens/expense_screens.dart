@@ -218,7 +218,17 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     if (group.archived || (editing && _original == null)) {
       return Scaffold(
         appBar: AppBar(title: Text(heading)),
-        body: Center(child: Text(group.archived ? '群組已封存' : '找不到這筆消費')),
+        body: PageBody(
+          children: [
+            EmptyCard(
+              group.archived
+                  ? Icons.inventory_2_outlined
+                  : Icons.receipt_long_outlined,
+              group.archived ? '群組已封存' : '找不到這筆消費',
+              group.archived ? '解除封存後即可編輯消費。' : '請返回群組查看最新的消費明細。',
+            ),
+          ],
+        ),
       );
     }
     final members = group.members.where(
@@ -283,24 +293,30 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             if (editing && group.repayments.isNotEmpty)
               const Text('群組已有還款紀錄。修改消費會重新計算餘額與還款建議。'),
             TextFormField(
+              key: const ValueKey('expense-title'),
+              initialValue: _title,
+              decoration: const InputDecoration(labelText: '項目名稱'),
+              textInputAction: TextInputAction.next,
+              onChanged: (v) => setState(() => _title = v),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
               key: const ValueKey('expense-amount'),
               initialValue: _amount,
-              decoration: const InputDecoration(
+              style: Theme.of(context).textTheme.titleLarge,
+              decoration: InputDecoration(
                 labelText: '消費金額',
-                prefixText: 'NT\$ ',
+                prefixText: r'NT$ ',
+                errorText: _amount.trim().isNotEmpty && amount == null
+                    ? previewError
+                    : null,
+                errorMaxLines: 3,
               ),
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
-              textInputAction: TextInputAction.next,
+              textInputAction: TextInputAction.done,
               onChanged: (v) => setState(() => _amount = v),
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              key: const ValueKey('expense-title'),
-              initialValue: _title,
-              decoration: const InputDecoration(labelText: '項目名稱'),
-              onChanged: (v) => setState(() => _title = v),
             ),
             const SectionTitle('誰先付'),
             DropdownButtonFormField<String>(
@@ -361,7 +377,6 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                   ),
               ],
             ),
-            const SizedBox(height: 12),
             ExpenseSplitControls(
               key: ValueKey(_method),
               method: _method,
@@ -375,12 +390,26 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                   setState(() => _exactAmounts[id] = value),
               onSplitRemainder: _splitRemainder,
             ),
-            if (previewError != null) Text(previewError),
+            if (previewError != null &&
+                (amount != null || _amount.trim().isEmpty))
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    previewError,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
             ExpansionTile(
               key: const ValueKey('expense-more'),
               initiallyExpanded: _moreExpanded,
               onExpansionChanged: (expanded) => _moreExpanded = expanded,
               title: const Text('更多資料'),
+              subtitle: const Text('日期、分類及備註'),
               tilePadding: EdgeInsets.zero,
               childrenPadding: const EdgeInsets.only(bottom: 12),
               expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
@@ -413,9 +442,12 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             ),
             const SizedBox(height: 12),
             if (_error != null)
-              Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
               ),
             if (shares != null && _title.trim().isEmpty) const Text('請填寫項目名稱。'),
             FilledButton(
@@ -483,22 +515,50 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('消費明細')),
       body: expense == null
-          ? const Center(child: Text('找不到這筆消費'))
+          ? const PageBody(
+              children: [
+                EmptyCard(
+                  Icons.receipt_long_outlined,
+                  '找不到這筆消費',
+                  '請返回群組查看最新的消費明細。',
+                ),
+              ],
+            )
           : PageBody(
               children: [
-                Text(
-                  expense.title,
-                  style: Theme.of(context).textTheme.headlineSmall,
+                Card(
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          expense.title,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 4),
+                        LedgerAmount(
+                          Money.format(expense.amount),
+                          prominent: true,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .onPrimaryContainer,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '${shortDate(expense.spentAt.toLocal())} · ${expense.category}',
+                        ),
+                        Text('付款人　${group.member(expense.payerId).name}'),
+                      ],
+                    ),
+                  ),
                 ),
-                Text(
-                  Money.format(expense.amount),
-                  style: Theme.of(context).textTheme.headlineMedium,
-                ),
-                Text(
-                  '${shortDate(expense.spentAt.toLocal())}　·　${expense.category}',
-                ),
-                Text('付款人　${group.member(expense.payerId).name}'),
-                if (expense.note.isNotEmpty) Text(expense.note),
+                if (expense.note.isNotEmpty)
+                  ListTile(
+                    title: const Text('備註'),
+                    subtitle: Text(expense.note),
+                  ),
                 SectionTitle('分攤明細 · ${_methods[expense.method]}'),
                 Card(
                   child: Column(
@@ -508,12 +568,23 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
                       ))
                         ListTile(
                           title: Text(m.name),
-                          subtitle: Text(Money.format(expense.shares[m.id]!)),
+                          subtitle: LedgerAmount(
+                            Money.format(expense.shares[m.id]!),
+                          ),
                         ),
                     ],
                   ),
                 ),
-                if (_error != null) Text(_error!),
+                if (_error != null)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
                 if (!group.archived) ...[
                   FilledButton.icon(
                     onPressed: _busy

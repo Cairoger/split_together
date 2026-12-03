@@ -47,9 +47,9 @@ class _HomeScreenState extends State<HomeScreen> {
             builder: (ctx) => ListView(
               shrinkWrap: true,
               children: [
-                const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text('選擇記帳群組'),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Semantics(header: true, child: const Text('選擇記帳群組')),
                 ),
                 for (final g in active)
                   ListTile(
@@ -90,12 +90,25 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       body: switch (tab) {
         0 => PageBody(
+          key: const PageStorageKey('home-overview'),
           children: [
-            FilledButton.icon(
+            FilledButton(
               onPressed: () => openPage<void>(context, const QuickMealScreen()),
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
-              icon: const Icon(Icons.restaurant_outlined),
-              label: const Text('開始聚餐分帳'),
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 16,
+                ),
+                minimumSize: const Size(48, 64),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.restaurant_outlined),
+                  SizedBox(width: 12),
+                  Expanded(child: Text('開始聚餐分帳')),
+                  Icon(Icons.arrow_forward),
+                ],
+              ),
             ),
             if (!data.hasSeenExampleResult)
               const _ExampleEntry(
@@ -107,10 +120,13 @@ class _HomeScreenState extends State<HomeScreen> {
               crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 8,
               children: [
-                Text(
-                  '最近聚餐',
-                  style: Theme.of(context).textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.bold),
+                Semantics(
+                  header: true,
+                  child: Text(
+                    '最近聚餐',
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
                 ),
                 TextButton(
                   onPressed: () =>
@@ -119,13 +135,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ],
             ),
-            if (data.quickMeals.isEmpty) ...[
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8),
-                child: Text('還沒有聚餐紀錄'),
+            if (data.quickMeals.isEmpty)
+              const ListTile(
+                leading: Icon(Icons.restaurant_menu_outlined),
+                title: Text('還沒有聚餐紀錄'),
+                subtitle: Text('不用建群組，也能先算這一餐。'),
               ),
-              const Text('不用建群組，也能先算這一餐。', textAlign: TextAlign.center),
-            ],
             for (final meal in data.quickMeals.take(3))
               QuickMealHistoryTile(meal: meal),
             const SectionTitle('群組帳本'),
@@ -153,6 +168,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         1 => PageBody(
+          key: const PageStorageKey('home-groups'),
           children: [
             Wrap(
               spacing: 8,
@@ -185,8 +201,9 @@ class _HomeScreenState extends State<HomeScreen> {
             for (final g in visible) _GroupCard(g),
           ],
         ),
-        2 => const PersonalExpensesView(),
+        2 => const PersonalExpensesView(key: PageStorageKey('home-expenses')),
         3 => PageBody(
+          key: const PageStorageKey('home-statistics'),
           children: [
             const SectionTitle('各群組消費'),
             if (groups.isEmpty)
@@ -204,21 +221,30 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: ExpansionTile(
                   key: PageStorageKey(g.id),
                   title: Text(g.name),
-                  subtitle: Text('群組總消費 · ${Money.format(g.totalExpense)}'),
+                  subtitle: LedgerAmount(
+                    '群組總消費 · ${Money.format(g.totalExpense)}',
+                  ),
                   children: [
                     if (g.expenses.isEmpty)
                       const ListTile(title: Text('尚無消費紀錄')),
                     for (final category in g.expenseByCategory.entries)
                       ListTile(
-                        title: Text(category.key),
-                        subtitle: Text(Money.format(category.value)),
+                        title: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 12,
+                          children: [
+                            Text(category.key),
+                            LedgerAmount(Money.format(category.value)),
+                          ],
+                        ),
                       ),
                   ],
                 ),
               ),
           ],
         ),
-        _ => const _Settings(),
+        _ => const _Settings(key: PageStorageKey('home-settings')),
       },
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
@@ -282,46 +308,26 @@ class _Summary extends StatelessWidget {
     final totals = BalanceService.overview(groups);
     final net = totals.net;
     final colors = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        border: Border.all(color: colors.outlineVariant),
-        borderRadius: BorderRadius.circular(22),
-      ),
-      child: DefaultTextStyle(
-        style: TextStyle(color: colors.onSurface, fontSize: 15),
+    return Card(
+      child: Padding(
+        padding: LedgerStyle.inset,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.account_balance_wallet_outlined,
-                  color: colors.primary,
-                  size: 19,
-                ),
-                const SizedBox(width: 8),
-                const Flexible(child: Text('我的淨餘額')),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
+            const Text('我的淨餘額'),
+            LedgerAmount(
               '${net < 0
                   ? '−'
                   : net > 0
                   ? '+'
                   : ''}${Money.format(net.abs())}',
-              style: TextStyle(
-                fontSize: 32,
-                fontWeight: FontWeight.w700,
-                color: balanceColor(colors, net),
-              ),
+              prominent: true,
+              color: balanceColor(colors, net),
             ),
-            Divider(height: 32, color: colors.outlineVariant),
+            const Divider(height: 24),
             Wrap(
-              spacing: 36,
-              runSpacing: 12,
+              spacing: 32,
+              runSpacing: 8,
               children: [
                 _Metric(
                   '總應收',
@@ -351,15 +357,8 @@ class _Metric extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(label, style: const TextStyle(fontSize: 13)),
-      Text(
-        Money.format(amount),
-        style: TextStyle(
-          fontSize: 18,
-          fontWeight: FontWeight.w600,
-          color: color,
-        ),
-      ),
+      Text(label, style: Theme.of(context).textTheme.labelMedium),
+      LedgerAmount(Money.format(amount), color: color),
     ],
   );
 }
@@ -379,7 +378,6 @@ class _GroupCard extends StatelessWidget {
         : '已結清';
     return Card(
       child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 15, vertical: 6),
         leading: CircleAvatar(
           backgroundColor: colors.primaryContainer,
           foregroundColor: colors.onPrimaryContainer,
@@ -395,9 +393,9 @@ class _GroupCard extends StatelessWidget {
             Text(
               '${group.members.where((m) => m.isActive).length} 位成員 · $status',
             ),
-            Text(
+            LedgerAmount(
               '我：${balanceLabel(value)}',
-              style: TextStyle(color: balanceColor(colors, value)),
+              color: balanceColor(colors, value),
             ),
           ],
         ),
@@ -409,7 +407,7 @@ class _GroupCard extends StatelessWidget {
 }
 
 class _Settings extends StatefulWidget {
-  const _Settings();
+  const _Settings({super.key});
   @override
   State<_Settings> createState() => _SettingsState();
 }
@@ -439,6 +437,28 @@ class _SettingsState extends State<_Settings> {
     final colors = Theme.of(context).colorScheme;
     return PageBody(
       children: [
+        const SectionTitle('朋友與轉帳'),
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.contacts_outlined),
+                title: const Text('常用朋友'),
+                subtitle: Text('${c.data.activeFriends.length} 位朋友'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => openPage<void>(context, const FriendsScreen()),
+              ),
+              const Divider(height: 1, indent: 56),
+              ListTile(
+                leading: const Icon(Icons.account_balance_outlined),
+                title: const Text('我的轉帳 App'),
+                subtitle: Text(c.data.bankApp?.label ?? '尚未選擇'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => openPage<void>(context, const BankAppScreen()),
+              ),
+            ],
+          ),
+        ),
         const SectionTitle('個人設定'),
         Card(
           child: ListTile(
@@ -460,7 +480,9 @@ class _SettingsState extends State<_Settings> {
           runSpacing: 4,
           children: AppAppearance.values.map((mode) {
             final selected = c.data.appearance == mode;
-            final foreground = selected ? colors.onPrimary : colors.onSurface;
+            final foreground = selected
+                ? colors.onPrimaryContainer
+                : colors.onSurface;
             final (label, icon) = switch (mode) {
               AppAppearance.light => ('光亮模式', Icons.light_mode_outlined),
               AppAppearance.dark => ('黑暗模式', Icons.dark_mode_outlined),
@@ -469,8 +491,10 @@ class _SettingsState extends State<_Settings> {
               label: Text(label),
               selected: selected,
               backgroundColor: colors.surface,
-              selectedColor: colors.primary,
-              disabledColor: selected ? colors.primary : colors.surface,
+              selectedColor: colors.primaryContainer,
+              disabledColor: selected
+                  ? colors.primaryContainer
+                  : colors.surface,
               labelStyle: TextStyle(color: foreground),
               avatar: Icon(
                 selected ? Icons.check : icon,
@@ -484,31 +508,10 @@ class _SettingsState extends State<_Settings> {
             );
           }).toList(),
         ),
-        const SectionTitle('朋友與轉帳'),
-        Card(
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.contacts_outlined),
-                title: const Text('常用朋友'),
-                subtitle: Text('${c.data.activeFriends.length} 位朋友'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => openPage<void>(context, const FriendsScreen()),
-              ),
-              ListTile(
-                leading: const Icon(Icons.account_balance_outlined),
-                title: const Text('我的轉帳 App'),
-                subtitle: Text(c.data.bankApp?.label ?? '尚未選擇'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => openPage<void>(context, const BankAppScreen()),
-              ),
-            ],
-          ),
-        ),
         const SectionTitle('帳本資料'),
         Card(
           child: ListTile(
-            leading: const Icon(Icons.cloud_outlined),
+            leading: const Icon(Icons.file_present_outlined),
             title: const Text('備份與還原'),
             subtitle: const Text('匯出帳本檔案，或從備份檔還原'),
             trailing: const Icon(Icons.chevron_right),

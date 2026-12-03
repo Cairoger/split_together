@@ -100,7 +100,8 @@ class _FriendsScreenState extends State<FriendsScreen> {
               onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 12),
-            if (matches.isEmpty) const Text('沒有符合的朋友'),
+            if (matches.isEmpty)
+              const EmptyCard(Icons.search_off, '沒有符合的朋友', '請試試其他姓名。'),
             for (final friend in matches)
               Card(
                 child: ListTile(
@@ -182,6 +183,7 @@ class _FriendDetailScreenState extends State<FriendDetailScreen> {
         await showDialog<void>(
           context: context,
           builder: (ctx) => AlertDialog(
+            scrollable: true,
             title: Text('${friend.name}的收款帳號'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
@@ -449,11 +451,14 @@ class _ErrorText extends StatelessWidget {
   const _ErrorText(this.message);
   final String message;
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 8),
-    child: Text(
-      message,
-      style: TextStyle(color: Theme.of(context).colorScheme.error),
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Text(
+        message,
+        style: TextStyle(color: Theme.of(context).colorScheme.error),
+      ),
     ),
   );
 }

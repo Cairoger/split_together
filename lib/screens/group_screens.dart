@@ -131,6 +131,7 @@ class _GroupFormScreenState extends State<GroupFormScreen> {
             decoration: const InputDecoration(
               labelText: '群組名稱',
               hintText: '例如：台南小旅行',
+              errorMaxLines: 3,
             ),
             textInputAction: TextInputAction.next,
           ),
@@ -189,6 +190,8 @@ class _GroupFormScreenState extends State<GroupFormScreen> {
               decoration: InputDecoration(
                 labelText: '其他成員（選填）',
                 helperText: '可一次貼上多行姓名，每行一位。',
+                helperMaxLines: 3,
+                errorMaxLines: 3,
                 errorText: typedError(typedNames),
               ),
             ),
@@ -216,8 +219,8 @@ class _GroupFormScreenState extends State<GroupFormScreen> {
             ),
           ],
           if (error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
+            Semantics(
+              liveRegion: true,
               child: Text(
                 error!,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
@@ -295,6 +298,7 @@ class GroupScreen extends StatelessWidget {
       body: PageBody(
         children: [
           Card(
+            color: Theme.of(context).colorScheme.primaryContainer,
             child: Padding(
               padding: const EdgeInsets.all(20),
               child: Column(
@@ -314,12 +318,10 @@ class GroupScreen extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Text(
+                  LedgerAmount(
                     Money.format(g.totalExpense),
-                    style: const TextStyle(
-                      fontSize: 30,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    prominent: true,
+                    color: Theme.of(context).colorScheme.onPrimaryContainer,
                   ),
                   const SizedBox(height: 8),
                   Text(
@@ -333,24 +335,33 @@ class GroupScreen extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
+          if (!g.archived)
+            FilledButton.icon(
+              onPressed: () =>
+                  openPage(context, ExpenseFormScreen(groupId: groupId)),
+              icon: const Icon(Icons.add),
+              label: const Text('新增消費'),
+            )
+          else
+            FilledButton.icon(
+              onPressed: () =>
+                  openPage(context, SettlementScreen(groupId: groupId)),
+              icon: const Icon(Icons.swap_horiz),
+              label: const Text('智慧結算'),
+            ),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             runSpacing: 6,
             children: [
               if (!g.archived)
-                FilledButton.icon(
+                OutlinedButton.icon(
                   onPressed: () =>
-                      openPage(context, ExpenseFormScreen(groupId: groupId)),
-                  icon: const Icon(Icons.add),
-                  label: const Text('新增消費'),
+                      openPage(context, SettlementScreen(groupId: groupId)),
+                  icon: const Icon(Icons.swap_horiz),
+                  label: const Text('智慧結算'),
                 ),
-              OutlinedButton.icon(
-                onPressed: () =>
-                    openPage(context, SettlementScreen(groupId: groupId)),
-                icon: const Icon(Icons.swap_horiz),
-                label: const Text('智慧結算'),
-              ),
               OutlinedButton.icon(
                 onPressed: () =>
                     openPage(context, MembersScreen(groupId: groupId)),
@@ -361,23 +372,27 @@ class GroupScreen extends StatelessWidget {
           ),
           const SectionTitle('消費明細'),
           if (expenses.isEmpty)
-            const EmptyCard(
+            EmptyCard(
               Icons.receipt_long_outlined,
               '尚無消費紀錄',
-              '新增消費後，即可查看每個人的分攤與餘額。',
+              g.archived ? '解除封存後即可新增消費。' : '點選「新增消費」記下群組的第一筆支出。',
             ),
           for (final e in expenses)
-            Card(
-              child: ListTile(
-                title: Text(e.title),
-                subtitle: Text(
-                  '${shortDate(e.spentAt)} · ${g.member(e.payerId).name} 支付\n${Money.format(e.amount)}',
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => openPage(
-                  context,
-                  ExpenseDetailScreen(groupId: groupId, expenseId: e.id),
-                ),
+            ListTile(
+              title: Text(e.title),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${shortDate(e.spentAt)} · ${g.member(e.payerId).name} 支付',
+                  ),
+                  LedgerAmount(Money.format(e.amount)),
+                ],
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => openPage(
+                context,
+                ExpenseDetailScreen(groupId: groupId, expenseId: e.id),
               ),
             ),
           if (byCategory.isNotEmpty) ...[
@@ -388,7 +403,7 @@ class GroupScreen extends StatelessWidget {
                   for (final entry in byCategory.entries)
                     ListTile(
                       title: Text(entry.key),
-                      subtitle: Text(Money.format(entry.value)),
+                      subtitle: LedgerAmount(Money.format(entry.value)),
                     ),
                 ],
               ),
@@ -473,6 +488,7 @@ class _NameDialogState extends State<_NameDialog> {
         helperText: widget.helperText,
         helperMaxLines: 3,
         errorText: error,
+        errorMaxLines: 4,
       ),
       onFieldSubmitted: (_) => submit(),
     ),
@@ -514,7 +530,7 @@ class MembersScreen extends StatelessWidget {
                     c.change((r) => r.addGroupMember(groupId, draft)),
               ),
             ),
-          const SizedBox(height: 12),
+          SectionTitle('群組成員 · ${g.members.length} 人'),
           for (final m in g.members)
             Card(
               child: ListTile(
@@ -528,13 +544,11 @@ class MembersScreen extends StatelessWidget {
                 subtitle: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    LedgerAmount(
                       balanceLabel(balances[m.id]!),
-                      style: TextStyle(
-                        color: balanceColor(
-                          Theme.of(context).colorScheme,
-                          balances[m.id]!,
-                        ),
+                      color: balanceColor(
+                        Theme.of(context).colorScheme,
+                        balances[m.id]!,
                       ),
                     ),
                     if (friends[m.friendId] case final friend?)

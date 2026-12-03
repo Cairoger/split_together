@@ -74,6 +74,7 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
       children: [
         IconButton.outlined(
           key: ValueKey('weight-minus-$id'),
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           tooltip: '減少${member.name}的份數',
           icon: const Icon(Icons.remove),
           onPressed: value > 1
@@ -90,6 +91,7 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
         ),
         IconButton.outlined(
           key: ValueKey('weight-plus-$id'),
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           tooltip: '增加${member.name}的份數',
           icon: const Icon(Icons.add),
           onPressed: value < 10000
@@ -119,6 +121,7 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
         ),
         IconButton.outlined(
           key: ValueKey('percent-toggle-$id'),
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           tooltip: '${expanded ? '收合' : '展開'}${member.name}的百分比滑桿',
           icon: Icon(expanded ? Icons.expand_less : Icons.tune),
           onPressed: () => setState(() => _expanded = expanded ? null : id),
@@ -187,6 +190,7 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
               ),
               decoration: InputDecoration(
                 labelText: '${member.name}的分攤金額',
+                floatingLabelBehavior: FloatingLabelBehavior.always,
                 prefixText: r'NT$ ',
               ),
               onChanged: (v) => widget.onExactChanged(id, v),
@@ -437,64 +441,97 @@ class _PercentSummary extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final gray = dark ? Colors.grey.shade600 : Colors.grey.shade400;
     final warningRing = dark ? Colors.orange.shade200 : Colors.orange.shade300;
+    final status = excess != null
+        ? '超出 $excess，請從任一人減少共 $excess'
+        : remaining > 0
+        ? '尚未分配 ${Money.input(remaining)}%'
+        : '已分配 100%';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Column(
         children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 166),
-            child: AspectRatio(
-              aspectRatio: 1,
-              child: CustomPaint(
-                key: const ValueKey('percent-donut'),
-                painter: _DonutPainter([
-                  if (excess != null)
-                    (value: 10000, color: warningRing)
-                  else ...[
-                    ...parts,
-                    if (remaining > 0) (value: remaining, color: gray),
-                  ],
-                ]),
-                child: Padding(
-                  padding: const EdgeInsets.all(23),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (excess == null)
-                          Text('帳單總額', style: theme.textTheme.labelMedium),
-                        Text(
-                          excess != null
-                              ? '超出 $excess'
-                              : amount == null
-                              ? '—'
-                              : Money.format(amount!),
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.bold,
+          Semantics(
+            liveRegion: true,
+            label: [
+              if (amount != null) '帳單總額 ${Money.format(amount!)}',
+              status,
+            ].join('，'),
+            excludeSemantics: true,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: MediaQuery.textScalerOf(context)
+                    .scale(166)
+                    .clamp(166.0, 220.0),
+              ),
+              child: AspectRatio(
+                aspectRatio: 1,
+                child: CustomPaint(
+                  key: const ValueKey('percent-donut'),
+                  painter: _DonutPainter([
+                    if (excess != null)
+                      (value: 10000, color: warningRing)
+                    else ...[
+                      ...parts,
+                      if (remaining > 0) (value: remaining, color: gray),
+                    ],
+                  ]),
+                  child: Padding(
+                    padding: const EdgeInsets.all(23),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (excess == null)
+                            Text('帳單總額', style: theme.textTheme.labelMedium),
+                          Text(
+                            excess != null
+                                ? '超出 $excess'
+                                : amount == null
+                                ? '—'
+                                : Money.format(amount!),
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 6),
-          if (excess != null)
-            Text('請從任一人減少共 $excess', textAlign: TextAlign.center)
-          else if (remaining > 0)
-            Wrap(
-              spacing: 6,
+          const SizedBox(height: 8),
+          ExcludeSemantics(
+            child: Wrap(
+              alignment: WrapAlignment.center,
               crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
               children: [
-                _Swatch(gray),
-                Text('尚未分配 ${Money.input(remaining)}%'),
+                if (excess != null)
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    size: 20,
+                    color: dark
+                        ? Colors.orange.shade200
+                        : Colors.orange.shade900,
+                  )
+                else if (remaining > 0)
+                  _Swatch(gray)
+                else
+                  Icon(
+                    Icons.check_circle_outline,
+                    size: 20,
+                    color: theme.colorScheme.primary,
+                  ),
+                Text(
+                  excess != null ? '請從任一人減少共 $excess' : status,
+                  textAlign: TextAlign.center,
+                ),
               ],
-            )
-          else
-            const Text('已分配 100%'),
+            ),
+          ),
         ],
       ),
     );
