@@ -164,6 +164,7 @@ class AppData {
     this.hasSeenExampleResult = false,
     this.friends = const [],
     this.bankApp,
+    this.favoriteBankIds = const [],
     this.quickMeals = const [],
   });
   final String defaultName;
@@ -171,6 +172,7 @@ class AppData {
   final bool hasSeenExampleResult;
   final List<SavedFriend> friends;
   final BankAppChoice? bankApp;
+  final List<String> favoriteBankIds;
   final List<Ledger> groups;
   final List<QuickMeal> quickMeals;
 

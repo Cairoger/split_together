@@ -77,12 +77,6 @@ void main() {
     messenger.setMockMethodCallHandler(launcher, (call) async {
       calls.add(call);
       return switch (call.method) {
-        'listApps' => [
-          {'id': 'test.example.launchable', 'label': '測試 App'},
-          {'id': 'com.chinatrust.mobilebank', 'label': '中國信託行動銀行'},
-        ],
-        'appIcon' => null,
-        'isAppAvailable' => true,
         'openApp' => true,
         'copyAccount' => null,
         _ => fail('Unexpected action ${call.method}'),
@@ -91,12 +85,14 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(launcher, null));
     await start(tester, repo, TargetPlatform.android);
     await tapLabel(tester, '設定');
-    await tapLabel(tester, '我的轉帳 App');
-    expect(find.text('中國信託行動銀行'), findsOneWidget);
-    expect(find.text('台新行動銀行'), findsNothing);
-    expect(find.text('com.chinatrust.mobilebank'), findsNothing);
-    await tapLabel(tester, '測試 App');
-    expect((await repo.load()).bankApp?.id, 'test.example.launchable');
+    await tapLabel(tester, '常用轉帳 App');
+    await tapLabel(tester, '新增銀行');
+    expect(find.text('台新行動銀行'), findsOneWidget);
+    await tapLabel(tester, '中國信託行動銀行');
+    expect((await repo.load()).bankApp?.id, 'com.chinatrust.mobilebank');
+    expect(calls, isEmpty);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     await tapLabel(tester, '首頁');
     await tapLabel(tester, '旅伴');
     await tapLabel(tester, '智慧結算');
@@ -118,60 +114,52 @@ void main() {
     await tapLabel(tester, '複製收款帳號');
     expect(calls.last.method, 'copyAccount');
     expect(calls.last.arguments, fixture);
-    await tapLabel(tester, '開啟測試 App');
+    await tapLabel(tester, '開啟銀行 App');
     expect(calls.last.method, 'openApp');
-    expect(calls.last.arguments, 'test.example.launchable');
+    expect(calls.last.arguments, 'com.chinatrust.mobilebank');
     expect((await repo.load()).groups.single.repayments, isEmpty);
   });
 
-  testWidgets('搜尋、識別同名 App、返回或已移除 App 均不變更設定', (tester) async {
+  testWidgets('搜尋內建名單、取消、新增、切換與移除都不呼叫 Android，也不沿用未知舊選擇', (tester) async {
     final repo = MemorySplitRepository();
-    await repo.setBankApp(
-      const BankAppChoice(id: 'com.chinatrust.mobilebank', label: '中國信託行動銀行'),
-    );
+    await repo.setBankApp(const BankAppChoice(id: 'unknown', label: '舊錢包'));
     final calls = <MethodCall>[];
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(launcher, (call) async {
       calls.add(call);
-      return switch (call.method) {
-        'listApps' => [
-          {'id': 'fixture.wallet', 'label': '錢包'},
-          {'id': 'fixture.wallet.duplicate', 'label': '錢包'},
-          {'id': 'com.chinatrust.mobilebank', 'label': '中國信託行動銀行'},
-        ],
-        'appIcon' => null,
-        'isAppAvailable' => false,
-        _ => fail('Unexpected action ${call.method}'),
-      };
+      return null;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(launcher, null));
-
     await start(tester, repo, TargetPlatform.android);
     await tapLabel(tester, '設定');
-    await tapLabel(tester, '我的轉帳 App');
-    expect(
-      tester.widget<Icon>(find.byIcon(Icons.check_circle)).semanticLabel,
-      '已選取',
-    );
-    expect(find.text('常用銀行'), findsOneWidget);
-    expect(find.text('fixture.wallet'), findsOneWidget);
-    expect(find.text('fixture.wallet.duplicate'), findsOneWidget);
-
-    await tester.enterText(find.byType(TextField), 'fixture.wallet.duplicate');
+    expect(find.text('舊錢包'), findsNothing);
+    await tapLabel(tester, '常用轉帳 App');
+    await tapLabel(tester, '新增銀行');
+    await tester.enterText(find.byType(TextField), '找不到');
     await tester.pumpAndSettle();
-    expect(find.text('錢包'), findsOneWidget);
-    expect(find.text('fixture.wallet'), findsNothing);
-    expect(find.text('中國信託行動銀行'), findsNothing);
-    await tapLabel(tester, '錢包');
-    expect(find.text('這個 App 已無法開啟，未變更預設選擇。'), findsOneWidget);
-    expect((await repo.load()).bankApp?.id, 'com.chinatrust.mobilebank');
-    expect(calls.where((call) => call.method == 'openApp'), isEmpty);
-
+    expect(find.textContaining('找不到符合'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text("搜尋已安裝的 App"), findsNothing);
+    expect((await repo.load()).bankApp?.id, 'unknown');
+    await tapLabel(tester, '新增銀行');
+    await tester.enterText(find.byType(TextField), '臺新銀行');
     await tester.pumpAndSettle();
+    expect(find.text('台新行動銀行'), findsOneWidget);
+    expect(find.text('中國信託行動銀行'), findsNothing);
+    await tester.enterText(find.byType(TextField), '822');
+    await tester.pumpAndSettle();
+    expect(find.text('行動郵局'), findsNothing);
+    await tapLabel(tester, '中國信託行動銀行');
+    await tapLabel(tester, '新增銀行');
+    await tapLabel(tester, '行動郵局');
     expect((await repo.load()).bankApp?.id, 'com.chinatrust.mobilebank');
+    await tapLabel(tester, '設為預設');
+    expect((await repo.load()).bankApp?.id, 'tw.gov.post.mpost');
+    await tester.tap(find.byTooltip('移除行動郵局'));
+    await tester.pumpAndSettle();
+    expect((await repo.load()).bankApp, isNull);
+    expect((await repo.load()).favoriteBankIds, ['com.chinatrust.mobilebank']);
+    expect(calls, isEmpty);
   });
 
   testWidgets('iOS 常用銀行與自訂捷徑使用各自對應的入口', (tester) async {

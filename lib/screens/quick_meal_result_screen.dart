@@ -1,16 +1,14 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../bank_apps.dart';
 import '../bank_launcher.dart';
 import '../domain.dart';
 import '../meal_share.dart';
 import '../state.dart';
 import '../ui.dart';
-import 'bank_screen.dart' show BankAppScreen;
+import 'bank_screen.dart' show BankOpenActions, CopyTransferButton;
 import 'friends_screen.dart' show friendAccountSummary;
 import 'quick_meal_screen.dart' show QuickMealScreen;
 
@@ -208,10 +206,6 @@ class _PersonalSummary extends StatelessWidget {
     final incoming = transfers.where((t) => t.toId == quickMealSelfId).toList();
     final outgoingTotal = outgoing.fold<int>(0, (sum, t) => sum + t.amount);
     final incomingTotal = incoming.fold<int>(0, (sum, t) => sum + t.amount);
-    final hasBankEntry =
-        !kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS);
     final recipient = outgoing.length == 1
         ? meal.people[outgoing.single.toId]
         : null;
@@ -295,7 +289,7 @@ class _PersonalSummary extends StatelessWidget {
                   ],
                 ),
               ),
-            if (outgoing.isNotEmpty && (example || hasBankEntry)) ...[
+            if (outgoing.isNotEmpty) ...[
               const SizedBox(height: 16),
               if (example) ...[
                 FilledButton.icon(
@@ -312,6 +306,7 @@ class _PersonalSummary extends StatelessWidget {
                       for (final t in outgoing) [t.toId, t.amount],
                     ]),
                   ),
+                  amounts: {for (final t in outgoing) t.toId: t.amount},
                   recipients: {
                     for (final t in outgoing) t.toId: meal.people[t.toId]!,
                   },
@@ -333,7 +328,12 @@ class _PersonalSummary extends StatelessWidget {
 }
 
 class _MealBankActions extends StatefulWidget {
-  const _MealBankActions({super.key, required this.recipients});
+  const _MealBankActions({
+    super.key,
+    required this.recipients,
+    required this.amounts,
+  });
+  final Map<String, int> amounts;
   final Map<String, String> recipients;
 
   @override
@@ -373,59 +373,20 @@ class _MealBankActionsState extends State<_MealBankActions> {
       final number = await repo.readFriendAccount(friendId);
       if (number == null) return '尚未儲存收款帳號。';
       if (!mounted) return null;
-      await copyAccount(number);
+      await BankLauncher.copyAccount(number);
       return widget.recipients.length == 1
           ? '已複製收款帳號'
           : '已複製${widget.recipients[friendId]}的收款帳號';
     }, onFailure: '無法複製帳號，請到常用朋友確認收款資料。');
   }
 
-  Future<void> _launch(BankAppChoice? choice) => _run(() async {
-    if (choice == null) {
-      await openPage<void>(context, const BankAppScreen());
-      return null;
-    }
-    if (!BankLauncher.supportsDirectOpen(choice)) {
-      return await BankLauncher.openOfficialPage(choice)
-          ? null
-          : '無法開啟商店頁面，請手動打開銀行 App。';
-    }
-    if (await BankLauncher.open(choice) || !mounted) return null;
-    if (!bankApps.any((bank) => bank.id == choice.id)) {
-      return '無法開啟所選項目，請在「我的轉帳 App」重新選取。';
-    }
-    final viewStore = await confirmAction(
-      context,
-      '無法開啟${choice.label}',
-      '請確認手機已安裝此 App。也可以前往官方商店頁面查看。',
-      '前往商店',
-    );
-    if (!viewStore || !mounted) return null;
-    return await BankLauncher.openOfficialPage(choice)
-        ? null
-        : '無法開啟商店頁面，請手動打開銀行 App。';
-  }, onFailure: '無法開啟選定項目，請手動打開銀行 App。');
-
   @override
   Widget build(BuildContext context) {
     final data = AppScope.of(context).data;
-    final choice = data.bankApp;
-    final launchLabel = choice == null
-        ? '選擇我的轉帳 App'
-        : choice.id.startsWith('ios-shortcut:')
-        ? '開啟${choice.label}（捷徑）'
-        : BankLauncher.supportsDirectOpen(choice)
-        ? '開啟${choice.label}'
-        : '從 App Store 查看${choice.label}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        FilledButton.icon(
-          key: const ValueKey('meal-bank-open'),
-          onPressed: _busy ? null : () => _launch(choice),
-          icon: const Icon(Icons.open_in_new),
-          label: Text(launchLabel),
-        ),
+        const BankOpenActions(primary: true),
         const SizedBox(height: 6),
         const Text('請到轉帳 App 確認付款。開啟 App 不會登記還款。'),
         const SizedBox(height: 8),
@@ -448,6 +409,11 @@ class _MealBankActionsState extends State<_MealBankActions> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(several ? '${recipient.value} · $summary' : summary),
+        CopyTransferButton(
+          name: recipient.value,
+          amount: widget.amounts[recipient.key],
+          friend: friend,
+        ),
         if (hasAccount)
           TextButton.icon(
             key: ValueKey(

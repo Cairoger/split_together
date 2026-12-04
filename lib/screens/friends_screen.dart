@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../bank_apps.dart';
+import '../bank_launcher.dart';
 import '../domain.dart';
 import '../state.dart';
 import '../ui.dart';
@@ -174,7 +175,7 @@ class _FriendDetailScreenState extends State<FriendDetailScreen> {
       if (value == null) throw const FormatException('尚無收款帳號');
       if (!mounted) return;
       if (copy) {
-        await copyAccount(value);
+        await BankLauncher.copyAccount(value);
         if (mounted) {
           ScaffoldMessenger.of(context)
               .showSnackBar(const SnackBar(content: Text('已複製收款帳號')));

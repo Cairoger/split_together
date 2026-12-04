@@ -239,6 +239,81 @@ class _GroupFormScreenState extends State<GroupFormScreen> {
   }
 }
 
+class GroupExpenseBreakdown extends StatelessWidget {
+  const GroupExpenseBreakdown(this.group, {super.key});
+
+  final Ledger group;
+
+  static String _percentage(double ratio) {
+    if (ratio > 0 && ratio < 0.0001) return '小於 0.01%';
+    if (ratio < 1 && ratio > 0.9999) return '大於 99.99%';
+    final value = (ratio * 100).toStringAsFixed(2);
+    return '${value.replaceFirst(RegExp(r'\.?0+$'), '')}%';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total = group.totalExpense;
+    if (total == 0) return const ListTile(title: Text('尚無消費紀錄'));
+    final categories = group.expenseByCategory.entries.toList()
+      ..sort((a, b) {
+        final byAmount = b.value.compareTo(a.value);
+        return byAmount != 0 ? byAmount : a.key.compareTo(b.key);
+      });
+    final colors = Theme.of(context).colorScheme;
+    return Column(
+      children: [
+        for (final category in categories)
+          _categoryBar(category, total, colors),
+      ],
+    );
+  }
+
+  Widget _categoryBar(
+    MapEntry<String, int> category,
+    int total,
+    ColorScheme colors,
+  ) {
+    final ratio = category.value / total;
+    final amount = Money.format(category.value);
+    final percentage = _percentage(ratio);
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      label: '${category.key}，$amount，佔$percentage',
+      child: ListTile(
+        title: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          children: [
+            Text(category.key),
+            Wrap(
+              spacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [LedgerAmount(amount), Text(percentage)],
+            ),
+          ],
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 8, bottom: 4),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: ColoredBox(
+              color: colors.surfaceContainerHighest,
+              child: FractionallySizedBox(
+                alignment: Alignment.centerLeft,
+                widthFactor: ratio,
+                child: Container(height: 8, color: colors.primary),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class GroupScreen extends StatelessWidget {
   const GroupScreen({super.key, required this.groupId});
   final String groupId;
@@ -270,7 +345,6 @@ class GroupScreen extends StatelessWidget {
     final value = BalanceService.balances(g)[g.self.id]!;
     final expenses = [...g.expenses]
       ..sort((a, b) => b.spentAt.compareTo(a.spentAt));
-    final byCategory = g.expenseByCategory;
     return Scaffold(
       appBar: AppBar(
         title: Text(g.name),
@@ -395,19 +469,9 @@ class GroupScreen extends StatelessWidget {
                 ExpenseDetailScreen(groupId: groupId, expenseId: e.id),
               ),
             ),
-          if (byCategory.isNotEmpty) ...[
+          if (expenses.isNotEmpty) ...[
             const SectionTitle('分類統計'),
-            Card(
-              child: Column(
-                children: [
-                  for (final entry in byCategory.entries)
-                    ListTile(
-                      title: Text(entry.key),
-                      subtitle: LedgerAmount(Money.format(entry.value)),
-                    ),
-                ],
-              ),
-            ),
+            Card(child: GroupExpenseBreakdown(g)),
           ],
         ],
       ),

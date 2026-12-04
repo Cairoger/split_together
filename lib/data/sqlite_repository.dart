@@ -62,6 +62,7 @@ class SqliteSplitRepository extends LedgerRepository {
     final db = await _database;
     return db.transaction((tx) async {
       final settings = await _settings(tx);
+      final banks = _decodeBanks(settings['bank_app']);
       return AppData(
         defaultName: settings['default_name'] ?? '我',
         hasSeenExampleResult: settings['example_result_seen'] == 'true',
@@ -70,7 +71,8 @@ class SqliteSplitRepository extends LedgerRepository {
             : AppAppearance.light,
         groups: await _loadGroups(tx),
         quickMeals: await _loadQuickMeals(tx),
-        bankApp: _decodeBankApp(settings['bank_app']),
+        bankApp: banks.choice,
+        favoriteBankIds: banks.ids,
         friends: await _loadFriends(tx, includeBankDetails: true),
       );
     });
@@ -330,36 +332,52 @@ class SqliteSplitRepository extends LedgerRepository {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  BankAppChoice? _decodeBankApp(String? raw) {
-    if (raw == null) return null;
+  // Device preferences stay outside ledger snapshots. Legacy selections
+  // contain only id and label. Android resolves them against the catalog.
+  ({BankAppChoice? choice, List<String> ids}) _decodeBanks(String? raw) {
+    const empty = (choice: null, ids: <String>[]);
+    if (raw == null) return empty;
     try {
-      return switch (jsonDecode(raw)) {
+      final value = jsonDecode(raw);
+      if (value is! Map) return empty;
+      final favorites = value['favorites'];
+      final ids = favorites is List
+          ? favorites.whereType<String>().toList()
+          : <String>[];
+      final choice = switch (value) {
         {'id': final String id, 'label': final String label} => BankAppChoice(
           id: id,
           label: label,
         ),
         _ => null,
       };
+      return (choice: choice, ids: ids);
     } on FormatException {
-      return null;
+      return empty;
     }
   }
 
   @override
-  Future<void> setBankApp(BankAppChoice? choice) async {
-    if (choice == null) {
+  Future<void> setBankApp(
+    BankAppChoice? choice, {
+    List<String> favorites = const [],
+  }) async {
+    if (choice == null && favorites.isEmpty) {
       final db = await _database;
       await db.delete(
         'app_settings',
         where: 'key = ?',
         whereArgs: ['bank_app'],
       );
-    } else {
-      await _writeSetting(
-        'bank_app',
-        jsonEncode({'id': choice.id, 'label': choice.label}),
-      );
+      return;
     }
+    await _writeSetting(
+      'bank_app',
+      jsonEncode({
+        if (choice != null) ...{'id': choice.id, 'label': choice.label},
+        if (favorites.isNotEmpty) 'favorites': favorites,
+      }),
+    );
   }
 
   Future<_Row> _accountRow(

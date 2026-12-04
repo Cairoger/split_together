@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -62,6 +63,136 @@ Future<void> _back(WidgetTester tester) async {
 }
 
 void main() {
+  Future<void> addCategory(
+    MemorySplitRepository repo,
+    Ledger group,
+    String category,
+    int amount,
+  ) async {
+    final now = DateTime.now();
+    await repo.saveExpense(
+      group.id,
+      Expense(
+        id: category,
+        title: '測試消費',
+        amount: amount,
+        payerId: group.self.id,
+        method: SplitMethod.equal,
+        category: category,
+        spentAt: now,
+        note: '',
+        createdAt: now,
+        updatedAt: now,
+        shares: {group.members.firstWhere((m) => !m.isSelf).id: amount},
+        inputs: {},
+      ),
+    );
+  }
+
+  testWidgets('統計與群組明細依金額排列，還款與聚餐記帳不影響比例', (tester) async {
+    final repo = MemorySplitRepository();
+    await repo.createGroup('週末郊遊', '旅遊', ['小安']);
+    final group = (await repo.load()).groups.single;
+    await addCategory(repo, group, '交通', 40000);
+    await addCategory(repo, group, '餐飲', 60000);
+
+    void checkBars() {
+      expect(
+        tester.getTopLeft(find.text('餐飲')).dy,
+        lessThan(tester.getTopLeft(find.text('交通')).dy),
+      );
+      for (final (name, amount, percentage, ratio) in [
+        ('餐飲', r'NT$600', '60%', 0.6),
+        ('交通', r'NT$400', '40%', 0.4),
+      ]) {
+        final row = find.widgetWithText(ListTile, name);
+        expect(
+          find.descendant(of: row, matching: find.text(amount)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: row, matching: find.text(percentage)),
+          findsOneWidget,
+        );
+        final bar = find.descendant(
+          of: row,
+          matching: find.byType(FractionallySizedBox),
+        );
+        expect(tester.widget<FractionallySizedBox>(bar).widthFactor, ratio);
+      }
+    }
+
+    await _launch(tester, repo);
+    await _tapText(tester, '統計');
+    await _tapText(tester, '週末郊遊');
+    checkBars();
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    final now = DateTime.now();
+    await repo.addRepayment(
+      group.id,
+      Repayment(
+        id: 'repayment',
+        fromId: group.members.firstWhere((m) => !m.isSelf).id,
+        toId: group.self.id,
+        amount: 10000,
+        paidAt: now,
+        note: '',
+        createdAt: now,
+      ),
+    );
+    await repo.saveQuickMeal(
+      QuickMeal(
+        id: 'meal',
+        createdAt: now,
+        total: 219600,
+        payerId: quickMealSelfId,
+        people: {
+          quickMealSelfId: '我',
+          for (var i = 1; i <= 3; i++) quickMealGuestId('meal', i): '朋友$i',
+        },
+      ),
+    );
+    await repo.setQuickMealPersonalExpense('meal', true);
+    expect((await repo.load()).personalExpenses(now).monthTotal, 54900);
+
+    await _launch(tester, repo);
+    await _tapText(tester, '統計');
+    expect(find.text(r'群組總消費 · NT$1,000'), findsOneWidget);
+    await _tapText(tester, '週末郊遊');
+    checkBars();
+    await _tapText(tester, '首頁');
+    await _tapText(tester, '週末郊遊');
+    await _reveal(tester, find.text('分類統計'));
+    checkBars();
+  });
+
+  testWidgets('深色窄螢幕大字可讀取長分類、完整金額與比例，空群組顯示提示', (tester) async {
+    final repo = MemorySplitRepository();
+    await repo.setAppearance(AppAppearance.dark);
+    await repo.createGroup('旅費', '旅遊', ['小安']);
+    final group = (await repo.load()).groups.single;
+    const name = '跨縣市旅行期間的長途交通與住宿共同支出';
+    await addCategory(repo, group, name, Money.maxMinor);
+    await repo.createGroup('空群組', '其他', ['小安']);
+    await _launch(tester, repo, size: const Size(320, 540), scale: 1.6);
+    await _tapText(tester, '統計');
+    await _tapText(tester, '空群組');
+    expect(find.text('尚無消費紀錄'), findsOneWidget);
+    await _tapText(tester, '旅費');
+    await _reveal(tester, find.text(name));
+    for (final label in [name, r'NT$99,999,999.99']) {
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(label));
+      expect(paragraph.didExceedMaxLines, isFalse);
+    }
+    expect(find.text('100%'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('$name，NT\$99,999,999.99，佔100%'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('T01/T11 create, rename a member, archive and reopen a group', (
     tester,
   ) async {

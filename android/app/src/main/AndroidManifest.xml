@@ -32,16 +32,13 @@
             android:name="flutterEmbedding"
             android:value="2" />
     </application>
-    <!-- Required to query activities that can process text, see:
-         https://developer.android.com/training/package-visibility and
-         https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
-
-         In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
+        <!-- Only these explicit launch targets need visibility on Android 11+. -->
+        <package android:name="com.chinatrust.mobilebank" />
+        <package android:name="tw.com.taishinbank.mobile" />
+        <package android:name="tw.gov.post.mpost" />
+
+        <!-- Flutter's text selection menu uses ProcessTextPlugin. -->
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

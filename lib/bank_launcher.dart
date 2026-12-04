@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'bank_apps.dart';
 import 'domain.dart';
 
 abstract final class BankLauncher {
@@ -10,7 +11,7 @@ abstract final class BankLauncher {
     if (kIsWeb) return false;
     final id = choice.id;
     return switch (defaultTargetPlatform) {
-      TargetPlatform.android => !id.startsWith('ios-shortcut:'),
+      TargetPlatform.android => knownBank(id) != null,
       TargetPlatform.iOS =>
         id == 'com.chinatrust.mobilebank' ||
             id == 'tw.com.taishinbank.mobile' ||
@@ -19,33 +20,16 @@ abstract final class BankLauncher {
     };
   }
 
-  static bool get canListAndroidApps =>
+  static bool get android =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  static bool get ios => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
-  static Future<List<BankAppChoice>> listAndroidApps() async {
-    if (!canListAndroidApps) return const [];
-    final entries = await _channel.invokeListMethod<Object?>('listApps');
-    final choices = <String, BankAppChoice>{};
-    for (final entry in entries ?? const []) {
-      if (entry is! Map) continue;
-      final id = entry['id'];
-      final label = entry['label'];
-      if (id is! String || id.isEmpty || label is! String || label.isEmpty) {
-        continue;
-      }
-      choices.putIfAbsent(id, () => BankAppChoice(id: id, label: label));
+  static Future<void> copyTransferInfo(String text) async {
+    if (android) {
+      await _channel.invokeMethod<void>('copyTransferInfo', text);
+    } else {
+      await Clipboard.setData(ClipboardData(text: text));
     }
-    return choices.values.toList(growable: false);
-  }
-
-  static Future<Uint8List?> androidAppIcon(String id) async {
-    if (!canListAndroidApps) return null;
-    return _channel.invokeMethod<Uint8List>('appIcon', id);
-  }
-
-  static Future<bool> isAndroidAppAvailable(String id) async {
-    if (!canListAndroidApps) return false;
-    return await _channel.invokeMethod<bool>('isAppAvailable', id) ?? false;
   }
 
   static Future<bool> open(BankAppChoice choice) async {
@@ -54,9 +38,7 @@ abstract final class BankLauncher {
   }
 
   static Future<bool> openOfficialPage(BankAppChoice choice) async {
-    if (kIsWeb ||
-        (defaultTargetPlatform != TargetPlatform.android &&
-            defaultTargetPlatform != TargetPlatform.iOS)) {
+    if (!ios) {
       return false;
     }
     return await _channel.invokeMethod<bool>('openOfficialPage', choice.id) ??

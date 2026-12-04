@@ -11,6 +11,7 @@ class MemorySplitRepository extends LedgerRepository {
   final _archivedFriends = <String>{};
   final _quickMeals = <String, QuickMeal>{};
   BankAppChoice? _bankApp;
+  List<String> _favorites = const [];
 
   @override
   Future<AppData> load() async => AppData(
@@ -18,6 +19,7 @@ class MemorySplitRepository extends LedgerRepository {
     appearance: _appearance,
     hasSeenExampleResult: _hasSeenExampleResult,
     bankApp: _bankApp,
+    favoriteBankIds: _favorites,
     quickMeals: _quickMeals.values.toList()
       ..sort((a, b) {
         final byDate = b.createdAt.compareTo(a.createdAt);
@@ -191,7 +193,11 @@ class MemorySplitRepository extends LedgerRepository {
       _friends[id] ?? (throw const FormatException('找不到常用朋友'));
 
   @override
-  Future<void> setBankApp(BankAppChoice? choice) async {
+  Future<void> setBankApp(
+    BankAppChoice? choice, {
+    List<String> favorites = const [],
+  }) async {
+    _favorites = List.unmodifiable(favorites);
     _bankApp = choice;
   }
 

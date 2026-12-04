@@ -1,4 +1,3 @@
-import 'bank_launcher.dart';
 import 'domain.dart';
 
 const bankNames = {'822': '中國信託', '812': '台新銀行', '700': '中華郵政'};
@@ -12,4 +11,12 @@ const bankApps = [
   BankAppChoice(id: 'tw.gov.post.mpost', label: '行動郵局'),
 ];
 
-Future<void> copyAccount(String number) => BankLauncher.copyAccount(number);
+BankAppChoice? knownBank(String? id) =>
+    bankApps.where((b) => b.id == id).firstOrNull;
+
+String bankSearchTerms(BankAppChoice bank) => switch (bank.id) {
+  'com.chinatrust.mobilebank' => '822 中信 CTBC',
+  'tw.com.taishinbank.mobile' => '812 臺新 Taishin',
+  'tw.gov.post.mpost' => '700 中華郵政 Post',
+  _ => '',
+};

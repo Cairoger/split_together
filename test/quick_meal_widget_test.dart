@@ -423,6 +423,97 @@ void main() {
     expect(tester.widget<FilterChip>(_attendee(other)).selected, isFalse);
   });
 
+  testWidgets('帶入四人後移除付款人，再只加入這餐，原付款金額保留且下次略過臨時朋友', (tester) async {
+    final repo = MemorySplitRepository();
+    const me = quickMealSelfId;
+    final lin = await repo.createFriend('小林');
+    final chen = await repo.createFriend('小陳');
+    final wu = await repo.createFriend('小吳');
+    await repo.saveQuickMeal(
+      QuickMeal(
+        id: 'last',
+        createdAt: DateTime.utc(2020),
+        total: 90000,
+        payerId: wu,
+        people: {me: '我', lin: '小林', chen: '小陳', wu: '小吳'},
+      ),
+    );
+    await _launch(tester, repo);
+    expect(find.text('已選 0 人'), findsOneWidget);
+    await _tap(tester, find.text('帶入上次出席者'));
+    expect(find.text('已選 4 人'), findsOneWidget);
+    await _amount(tester, '2196');
+    await _tap(tester, _payer(me));
+    for (final id in [lin, wu]) {
+      await _tap(tester, find.text('新增付款人'));
+      await _tap(tester, _payer(id));
+    }
+    await _cashAmount(tester, 'payer', me, '600');
+    await _cashAmount(tester, 'payer', lin, '1596');
+    await _cashAmount(tester, 'payer', wu, '100');
+    await _show(tester, _attendee(wu));
+    expect(tester.getSize(_attendee(wu)).height, greaterThanOrEqualTo(48));
+    await _tap(tester, find.bySemanticsLabel('移除出席者小吳'));
+    expect(find.text('已選 3 人'), findsOneWidget);
+    expect(find.textContaining('已新增 4 位出席者'), findsNothing);
+    expect(find.text('帶入上次出席者'), findsNothing);
+    expect(
+      tester.getBottomLeft(_attendee(chen)).dy,
+      lessThan(tester.getTopLeft(_attendee(wu)).dy),
+    );
+    await _tap(tester, find.text('只加入這餐'));
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      '小吳',
+    );
+    await _tap(tester, find.widgetWithText(FilledButton, '儲存'));
+    expect(find.text('已選 4 人'), findsOneWidget);
+    expect(tester.widget<FilterChip>(_attendee(wu)).selected, isFalse);
+    expect(await _canSave(tester), isTrue);
+    await _tap(tester, _key('meal-save'));
+    final data = await repo.load();
+    final meal = data.quickMeals.first;
+    final guest = meal.people.keys.singleWhere(
+      (id) => !data.quickMealPeople.containsKey(id),
+    );
+    expect(meal.people[guest], contains('小吳'));
+    expect(meal.people.keys, unorderedEquals([me, lin, chen, guest]));
+    expect(meal.payments, {me: 60000, lin: 159600});
+    expect(meal.shares.values, everyElement(54900));
+    expect(data.friends, hasLength(3));
+    await _tap(tester, find.byType(BackButton));
+    await _tap(tester, find.text('開始聚餐分帳'));
+    await _tap(tester, find.text('帶入上次出席者'));
+    expect(find.text('已選 3 人'), findsOneWidget);
+    expect(find.textContaining('略過 1 位'), findsOneWidget);
+    expect(_attendee(guest), findsNothing);
+    expect(tester.widget<FilterChip>(_attendee(wu)).selected, isFalse);
+  });
+
+  testWidgets('窄螢幕大字與鍵盤開啟時能移除長姓名，再加回同一人', (tester) async {
+    final repo = MemorySplitRepository();
+    const name = '很長的名字用來確認出席名單可以換行';
+    final id = await repo.createFriend(name);
+    await _launch(tester, repo, size: const Size(320, 540), scale: 1.6);
+    await _amount(tester, '2196');
+    addTearDown(tester.view.resetViewInsets);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+    await tester.pumpAndSettle();
+    await _tap(tester, _attendee(id));
+    await _show(tester, _attendee(id));
+    expect(find.bySemanticsLabel('移除出席者$name'), findsOneWidget);
+    final label = find.descendant(of: _attendee(id), matching: find.text(name));
+    expect(tester.getSize(label).height, greaterThan(40));
+    await _tap(tester, _attendee(id));
+    expect(tester.widget<FilterChip>(_attendee(id)).selected, isFalse);
+    await _tap(tester, _attendee(id));
+    expect(tester.widget<FilterChip>(_attendee(id)).selected, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('只帶入最近一餐中仍可用的 ID，略過無效出席者並保持金額與付款人空白', (tester) async {
     final repo = MemorySplitRepository();
     final lin = await repo.createFriend('小林');
@@ -455,7 +546,7 @@ void main() {
     await repo.archiveFriend(archived);
     await _launch(tester, repo, size: const Size(320, 700), scale: 1.6);
     final repeat = find.text('帶入上次出席者');
-    final heading = find.text('今天有哪些人');
+    final heading = find.text('這餐有哪些人？');
     await _show(tester, heading);
     expect(
       tester.getTopLeft(repeat).dy,
@@ -551,10 +642,7 @@ void main() {
     messenger.setMockMethodCallHandler(bank, (call) async {
       calls.add(call);
       return switch (call.method) {
-        'listApps' => [
-          {'id': 'com.chinatrust.mobilebank', 'label': '中國信託行動銀行'},
-        ],
-        'isAppAvailable' || 'openApp' => true,
+        'openApp' => call.arguments == 'com.chinatrust.mobilebank',
         _ => null,
       };
     });
@@ -572,7 +660,7 @@ void main() {
     final saved = (await repo.load()).quickMeals.single;
 
     await _tap(tester, open);
-    expect(find.text('我的轉帳 App'), findsOneWidget);
+    expect(find.text('選擇轉帳銀行'), findsOneWidget);
     await _tap(tester, find.byType(BackButton));
     expect(find.text('聚餐分帳結果'), findsOneWidget);
     expect((await repo.load()).bankApp, isNull);
@@ -580,8 +668,8 @@ void main() {
     await _tap(tester, open);
     await _tap(tester, find.text('中國信託行動銀行'));
     expect(find.text('聚餐分帳結果'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, '開啟中國信託行動銀行'), findsOneWidget);
-    expect(calls.any((call) => call.method == 'openApp'), isFalse);
+    expect(find.widgetWithText(FilledButton, '開啟銀行 App'), findsOneWidget);
+    expect(calls, isEmpty);
     await _tap(tester, open);
     expect(
       calls
@@ -589,6 +677,21 @@ void main() {
           .map((call) => call.arguments),
       ['com.chinatrust.mobilebank'],
     );
+    await _tap(tester, find.text('切換銀行'));
+    await _tap(tester, find.text('行動郵局'));
+    expect(calls, hasLength(1));
+    await _tap(tester, open);
+    expect(find.textContaining('無法開啟指定'), findsOneWidget);
+    expect(calls.last.arguments, 'tw.gov.post.mpost');
+    await _tap(tester, find.text('複製轉帳資訊'));
+    expect(calls.map((c) => c.method), [
+      'openApp',
+      'openApp',
+      'copyTransferInfo',
+    ]);
+    expect(calls.last.arguments, r'轉給小林 NT$300');
+    expect((await repo.load()).bankApp?.id, 'tw.gov.post.mpost');
+
     final data = await repo.load();
     expect(data.quickMeals.single.id, saved.id);
     expect(data.quickMeals.single.shares, saved.shares);
@@ -658,6 +761,10 @@ void main() {
       ('openApp', bankChoice.id),
       ('copyAccount', account),
     ]);
+    await _tap(tester, find.text('複製轉帳資訊'));
+    expect(bankCalls.last.method, 'copyTransferInfo');
+    expect(bankCalls.last.arguments, contains('822 中國信託 $account'));
+    expect(bankCalls.last.arguments, contains(r'轉給小林 NT$450'));
     expect(find.textContaining(account), findsNothing);
     expect((await repo.load()).quickMeals.length, 1);
     expect((await repo.load()).groups, isEmpty);

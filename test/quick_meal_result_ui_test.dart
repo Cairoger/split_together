@@ -156,6 +156,11 @@ void main() {
     await tester.tap(find.text('複製清單'));
     await tester.pumpAndSettle();
     expect(copied.single, dinner.shareText);
+    await tester.ensureVisible(find.text('複製轉帳資訊'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('複製轉帳資訊'));
+    await tester.pumpAndSettle();
+    expect(copied.last, r'轉給小林 NT$300');
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('我未出席或分到零元時，只顯示這餐不用轉帳', (tester) async {
@@ -193,7 +198,7 @@ void main() {
     const accountB = '000444555666';
     await repo.setFriendAccount(a, '822', accountA);
     await repo.setFriendAccount(b, '812', accountB);
-    const bankChoice = BankAppChoice(id: 'test.bank', label: '測試銀行');
+    const bankChoice = BankAppChoice(id: 'tw.gov.post.mpost', label: '行動郵局');
     await repo.setBankApp(bankChoice);
     final dinner = QuickMeal(
       id: 'multi',
@@ -229,7 +234,7 @@ void main() {
     expect(find.text(r'你要轉出 NT$549'), findsOneWidget);
     expect(find.text(r'轉給A NT$51'), findsOneWidget);
     expect(find.text(r'轉給B NT$498'), findsOneWidget);
-    expect(find.text('開啟測試銀行'), findsOneWidget);
+    expect(find.text('開啟銀行 App'), findsOneWidget);
     final scroll = find
         .descendant(
           of: find.byType(ListView),
@@ -246,7 +251,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tapDown(find.text('開啟測試銀行'));
+    await tapDown(find.text('開啟銀行 App'));
     await tapDown(find.text('複製A的收款帳號'));
     await tapDown(find.text('複製B的收款帳號'));
     expect(bankCalls.map((c) => (c.method, c.arguments)), [

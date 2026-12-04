@@ -17,13 +17,6 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
       return switch (call.method) {
-        'listApps' => [
-          {'id': selected.id, 'label': selected.label},
-          {'id': selected.id, 'label': '重複'},
-          {'id': 'no-label'},
-        ],
-        'isAppAvailable' => true,
-        'appIcon' => Uint8List.fromList([1, 2, 3]),
         'openApp' || 'openOfficialPage' => true,
         'copyAccount' => null,
         _ => throw MissingPluginException(),
@@ -37,23 +30,13 @@ void main() {
 
   test('使用自選 Android App 時只傳送套件 ID；帳號僅在使用者複製時交給剪貼簿', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    final choice = (await BankLauncher.listAndroidApps()).single;
-    expect(choice.label, selected.label);
-    expect(await BankLauncher.androidAppIcon(choice.id), [1, 2, 3]);
-    expect(await BankLauncher.isAndroidAppAvailable(choice.id), isTrue);
+    expect(await BankLauncher.open(selected), isFalse);
+    expect(await BankLauncher.openOfficialPage(selected), isFalse);
+    expect(calls, isEmpty);
+    const choice = BankAppChoice(id: 'tw.gov.post.mpost', label: '行動郵局');
     expect(await BankLauncher.open(choice), isTrue);
-    expect(calls.map((call) => call.method), [
-      'listApps',
-      'appIcon',
-      'isAppAvailable',
-      'openApp',
-    ]);
-    expect(
-      calls.skip(1).map((call) => call.arguments),
-      List.filled(3, choice.id),
-    );
-    expect(calls.last.arguments, selected.id);
-
+    expect(calls.single.method, 'openApp');
+    expect(calls.single.arguments, choice.id);
     await BankLauncher.copyAccount('000000000000');
     expect(calls.last.method, 'copyAccount');
     expect(calls.last.arguments, '000000000000');
@@ -62,7 +45,7 @@ void main() {
   test('iOS 行動郵局提供獨立商店入口；捷徑需由使用者選定', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     const postal = BankAppChoice(id: 'tw.gov.post.mpost', label: '行動郵局');
-    expect(await BankLauncher.listAndroidApps(), isEmpty);
+
     expect(await BankLauncher.open(postal), isFalse);
     expect(calls, isEmpty);
     expect(await BankLauncher.openOfficialPage(postal), isTrue);

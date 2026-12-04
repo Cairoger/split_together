@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform, Uint8List;
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../bank_apps.dart';
@@ -7,6 +7,268 @@ import '../bank_launcher.dart';
 import '../domain.dart';
 import '../state.dart';
 import '../ui.dart';
+
+String get bankSettingsTitle => BankLauncher.android ? '常用轉帳 App' : '我的轉帳 App';
+
+extension BankPreferences on AppData {
+  BankAppChoice? get selectedBank =>
+      BankLauncher.android ? knownBank(bankApp?.id) : bankApp;
+  List<BankAppChoice> get favorites => [
+    for (final bank in bankApps)
+      if (favoriteBankIds.contains(bank.id) || selectedBank?.id == bank.id)
+        bank,
+  ];
+}
+
+Future<void> _saveBanks(
+  AppController c,
+  BankAppChoice? selected,
+  Iterable<String> ids,
+) => c.change((r) => r.setBankApp(selected, favorites: ids.toSet().toList()));
+
+Future<void> _chooseBank(BuildContext context, {required bool adding}) async {
+  final c = AppScope.of(context);
+  final picked = await Navigator.of(context).push<BankAppChoice>(
+    MaterialPageRoute(
+      builder: (_) => _BankPicker(data: c.data, adding: adding),
+    ),
+  );
+  if (picked == null || !context.mounted) return;
+  final current = c.data.selectedBank;
+  await _saveBanks(c, adding && current != null ? current : picked, [
+    for (final b in c.data.favorites) b.id,
+    picked.id,
+  ]);
+}
+
+class _BankPicker extends StatefulWidget {
+  const _BankPicker({required this.data, required this.adding});
+  final AppData data;
+  final bool adding;
+  @override
+  State<_BankPicker> createState() => _BankPickerState();
+}
+
+class _BankPickerState extends State<_BankPicker> {
+  String query = '';
+
+  String normalize(String value) =>
+      value.toLowerCase().replaceAll('臺', '台').replaceAll(RegExp(r'\s+'), '');
+  @override
+  Widget build(BuildContext context) {
+    final favorites = widget.data.favorites;
+    final matches =
+        [
+              if (!widget.adding) ...favorites,
+              ...bankApps.where((b) => !favorites.contains(b)),
+            ]
+            .where(
+              (b) => normalize(
+                '${b.label} ${b.label.replaceAll("行動", "")} ${bankSearchTerms(b)}',
+              ).contains(query),
+            )
+            .toList();
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.adding ? '新增銀行' : '選擇轉帳銀行')),
+      body: PageBody(
+        children: [
+          Text(
+            widget.adding && widget.data.selectedBank != null
+                ? '點選銀行加入常用名單，保留目前預設。'
+                : '點選銀行即可加入常用名單並設為預設。',
+          ),
+          const Text('只搜尋內建名單，不檢查手機安裝狀態。按下「開啟銀行 App」才會嘗試開啟。'),
+          const SizedBox(height: 16),
+          TextField(
+            decoration: const InputDecoration(
+              labelText: '搜尋銀行或代碼',
+              prefixIcon: Icon(Icons.search),
+            ),
+            onChanged: (v) => setState(() => query = normalize(v)),
+          ),
+          if (matches.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Text('找不到符合的銀行。可複製轉帳資訊後自行開啟銀行 App。'),
+            ),
+          for (final b in matches)
+            ListTile(
+              title: Text(b.label),
+              subtitle: Text(
+                [
+                  bankSearchTerms(b),
+                  if (b == widget.data.selectedBank)
+                    '預設'
+                  else if (favorites.contains(b))
+                    '常用',
+                ].join(' · '),
+              ),
+              onTap: () => Navigator.pop(context, b),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class BankOpenActions extends StatefulWidget {
+  const BankOpenActions({super.key, this.primary = false});
+  final bool primary;
+  @override
+  State<BankOpenActions> createState() => _BankOpenActionsState();
+}
+
+class _BankOpenActionsState extends State<BankOpenActions> {
+  bool busy = false;
+  String? status;
+  static const failed = '無法開啟指定的銀行 App。請確認已安裝，或複製轉帳資訊後自行開啟。';
+  Future<void> act(BankAppChoice? choice) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      status = null;
+    });
+    String? message;
+    try {
+      if (choice == null) {
+        if (BankLauncher.android) {
+          await _chooseBank(context, adding: false);
+        } else {
+          await openPage<void>(context, const BankAppScreen());
+        }
+      } else {
+        final opened =
+            BankLauncher.ios && !BankLauncher.supportsDirectOpen(choice)
+            ? await BankLauncher.openOfficialPage(choice)
+            : await BankLauncher.open(choice);
+        if (!opened) message = failed;
+      }
+    } catch (_) {
+      message = choice == null ? '無法儲存銀行選擇，請再試一次。' : failed;
+    }
+    if (mounted) {
+      setState(() {
+        busy = false;
+        status = message;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!BankLauncher.android && !BankLauncher.ios) {
+      return const Text('此平台不支援直接開啟，請複製轉帳資訊後自行開啟銀行 App。');
+    }
+    final choice = AppScope.of(context).data.selectedBank;
+    final label = choice == null
+        ? '選擇我的轉帳 App'
+        : BankLauncher.android
+        ? '開啟銀行 App'
+        : choice.id.startsWith('ios-shortcut:')
+        ? '執行捷徑：${choice.label}'
+        : BankLauncher.supportsDirectOpen(choice)
+        ? '開啟${choice.label}'
+        : '從 App Store 查看${choice.label}';
+    final press = busy ? null : () => act(choice);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (BankLauncher.android && choice != null)
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [
+              Text('預設 · ${choice.label}'),
+              TextButton(
+                onPressed: busy ? null : () => act(null),
+                child: const Text('切換銀行'),
+              ),
+            ],
+          ),
+        if (widget.primary)
+          FilledButton.icon(
+            key: const ValueKey('meal-bank-open'),
+            onPressed: press,
+            icon: const Icon(Icons.open_in_new),
+            label: Text(label),
+          )
+        else
+          OutlinedButton.icon(
+            onPressed: press,
+            icon: const Icon(Icons.open_in_new),
+            label: Text(label),
+          ),
+        if (status != null) Semantics(liveRegion: true, child: Text(status!)),
+      ],
+    );
+  }
+}
+
+class CopyTransferButton extends StatefulWidget {
+  const CopyTransferButton({
+    super.key,
+    required this.name,
+    required this.amount,
+    required this.friend,
+  });
+  final String name;
+  final int? amount;
+  final SavedFriend? friend;
+  @override
+  State<CopyTransferButton> createState() => _CopyTransferButtonState();
+}
+
+class _CopyTransferButtonState extends State<CopyTransferButton> {
+  bool busy = false;
+  String? status;
+  Future<void> copy() async {
+    if (busy || widget.amount == null) return;
+    final repo = AppScope.of(context).repo;
+    final friend = widget.friend;
+    final lines = ['轉給${widget.name} ${Money.format(widget.amount!)}'];
+    setState(() {
+      busy = true;
+      status = null;
+    });
+    String message;
+    try {
+      if (BankLauncher.android &&
+          friend != null &&
+          friend.bankCode != null &&
+          friend.lastFour != null) {
+        final account = await repo.readFriendAccount(friend.id);
+        if (!mounted) return;
+        if (account == null) throw StateError('missing');
+        lines.add('${bankLabel(friend.bankCode!)} $account');
+      }
+      await BankLauncher.copyTransferInfo(lines.join('\n'));
+      message = lines.length > 1 ? '已複製轉帳資訊，含收款帳號。' : '已複製收款人與金額。';
+    } catch (_) {
+      message = '無法複製轉帳資訊，請確認收款資料後再試一次。';
+    }
+    if (mounted) {
+      setState(() {
+        busy = false;
+        status = message;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      TextButton.icon(
+        onPressed: busy || widget.amount == null ? null : copy,
+        icon: const Icon(Icons.copy_outlined),
+        label: const Text('複製轉帳資訊'),
+      ),
+      if (BankLauncher.android && widget.friend?.lastFour != null)
+        const Text('複製轉帳資訊會包含完整收款帳號，請留意剪貼簿。'),
+      if (status != null) Semantics(liveRegion: true, child: Text(status!)),
+    ],
+  );
+}
 
 class BankAppScreen extends StatefulWidget {
   const BankAppScreen({super.key});
@@ -18,21 +280,19 @@ class BankAppScreen extends StatefulWidget {
 class _BankAppScreenState extends State<BankAppScreen> {
   bool busy = false;
   String? error;
-  Future<List<BankAppChoice>>? installed;
-  final search = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    if (BankLauncher.canListAndroidApps) {
-      installed = BankLauncher.listAndroidApps();
+  Future<void> updateBanks(Future<void> Function() operation) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await operation();
+    } catch (_) {
+      error = '無法儲存常用銀行，請再試一次。';
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
-  }
-
-  @override
-  void dispose() {
-    search.dispose();
-    super.dispose();
   }
 
   Future<void> select(
@@ -48,15 +308,6 @@ class _BankAppScreenState extends State<BankAppScreen> {
     try {
       final choice = await choose();
       if ((choice == null && !allowClear) || !mounted) return;
-      if (choice != null &&
-          BankLauncher.canListAndroidApps &&
-          !await BankLauncher.isAndroidAppAvailable(choice.id)) {
-        if (mounted) {
-          setState(() => error = '這個 App 已無法開啟，未變更預設選擇。');
-        }
-        return;
-      }
-      if (!mounted) return;
       await c.change((r) => r.setBankApp(choice));
       if (mounted) Navigator.pop(context);
     } catch (_) {
@@ -123,197 +374,66 @@ class _BankAppScreenState extends State<BankAppScreen> {
     );
   }
 
-  Widget _androidPicker(BankAppChoice? current) {
-    final colors = Theme.of(context).colorScheme;
-    return PopScope(
-      canPop: !busy,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('我的轉帳 App'),
-          bottom: busy
-              ? const PreferredSize(
-                  preferredSize: Size.fromHeight(4),
-                  child: LinearProgressIndicator(),
-                )
-              : null,
-        ),
-        body: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: TextField(
-                  controller: search,
-                  enabled: !busy,
-                  onChanged: (_) => setState(() {}),
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    labelText: '搜尋已安裝的 App',
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: search.text.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: '清除搜尋',
-                            onPressed: busy
-                                ? null
-                                : () => setState(search.clear),
-                            icon: const Icon(Icons.clear),
-                          ),
-                  ),
-                ),
-              ),
-              if (error != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(error!, style: TextStyle(color: colors.error)),
-                  ),
-                ),
-              Expanded(
-                child: FutureBuilder<List<BankAppChoice>>(
-                  future: installed,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState != ConnectionState.done) {
-                      return const Center(
-                        child: CircularProgressIndicator(
-                          semanticsLabel: '正在讀取已安裝的 App',
-                        ),
-                      );
-                    }
-                    if (snapshot.hasError) {
-                      return ListView(
-                        padding: LedgerStyle.pagePadding,
-                        children: [
-                          EmptyCard(
-                            Icons.error_outline,
-                            '無法讀取已安裝的 App。',
-                            '請重試以重新載入清單。',
-                            action: OutlinedButton(
-                              onPressed: () => setState(() {
-                                installed = BankLauncher.listAndroidApps();
-                              }),
-                              child: const Text('重試'),
-                            ),
-                          ),
-                        ],
-                      );
-                    }
-                    final apps = snapshot.requireData;
-                    final knownIds = bankApps.map((app) => app.id).toSet();
-                    final labelCounts = <String, int>{};
-                    for (final app in apps) {
-                      final label = app.label.toLowerCase();
-                      labelCounts.update(
-                        label,
-                        (value) => value + 1,
-                        ifAbsent: () => 1,
-                      );
-                    }
-                    final query = search.text.trim().toLowerCase();
-                    final visible = apps.where((app) {
-                      final label = app.label.toLowerCase();
-                      return label.contains(query) ||
-                          (labelCounts[label]! > 1 &&
-                              app.id.toLowerCase().contains(query));
-                    }).toList();
-                    final recommended = visible.where(
-                      (app) => knownIds.contains(app.id),
-                    );
-                    final others = visible.where(
-                      (app) => !knownIds.contains(app.id),
-                    );
-                    final rows = <Object>[
-                      if (recommended.isNotEmpty) ...['常用銀行', ...recommended],
-                      if (others.isNotEmpty) ...['其他已安裝的 App', ...others],
-                    ];
-                    if (rows.isEmpty) {
-                      return ListView(
-                        padding: LedgerStyle.pagePadding,
-                        children: [
-                          EmptyCard(
-                            Icons.search_off,
-                            apps.isEmpty ? '沒有可選擇的 App。' : '找不到符合的 App。',
-                            apps.isEmpty ? '安裝轉帳 App 後可回來選擇。' : '請試試其他名稱。',
-                          ),
-                        ],
-                      );
-                    }
-                    return ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      itemCount: rows.length,
-                      itemBuilder: (context, index) {
-                        final row = rows[index];
-                        if (row is String) {
-                          return Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
-                            child: Text(
-                              row,
-                              style: Theme.of(context).textTheme.titleSmall,
-                            ),
-                          );
-                        }
-                        final app = row as BankAppChoice;
-                        final selected = app.id == current?.id;
-                        return ListTile(
-                          key: ValueKey(app.id),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: LedgerStyle.fieldRadius,
-                          ),
-                          selected: selected,
-                          selectedTileColor: colors.primaryContainer,
-                          selectedColor: colors.onPrimaryContainer,
-                          leading: _InstalledAppIcon(id: app.id),
-                          title: Text(
-                            app.label,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: labelCounts[app.label.toLowerCase()]! > 1
-                              ? Text(
-                                  app.id,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                )
-                              : null,
-                          trailing: selected
-                              ? const Icon(
-                                  Icons.check_circle,
-                                  semanticLabel: '已選取',
-                                )
-                              : null,
-                          onTap: busy
-                              ? null
-                              : () {
-                                  FocusScope.of(context).unfocus();
-                                  select(() async => app);
-                                },
-                        );
-                      },
-                      findChildIndexCallback: (key) {
-                        if (key is! ValueKey<String>) return null;
-                        final index = rows.indexWhere(
-                          (row) => row is BankAppChoice && row.id == key.value,
-                        );
-                        return index < 0 ? null : index;
-                      },
-                    );
-                  },
-                ),
-              ),
-              if (current != null)
-                TextButton(
-                  onPressed: busy
-                      ? null
-                      : () => select(() async => null, allowClear: true),
-                  child: const Text('清除預設選擇'),
-                ),
-            ],
+  Widget _androidPicker() {
+    final c = AppScope.of(context);
+    final favorites = c.data.favorites;
+    final selected = c.data.selectedBank;
+    return Scaffold(
+      appBar: AppBar(title: Text(bankSettingsTitle)),
+      body: PageBody(
+        children: [
+          const Text('只在這台裝置記住你選的銀行，不掃描手機、不綁定帳戶。預設銀行可在分帳結果切換。'),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: busy || favorites.length == bankApps.length
+                ? null
+                : () => updateBanks(() => _chooseBank(context, adding: true)),
+            icon: const Icon(Icons.add),
+            label: const Text('新增銀行'),
           ),
-        ),
+          if (error != null)
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          if (favorites.isEmpty) const SectionTitle('尚未新增常用銀行'),
+          for (final b in favorites)
+            ListTile(
+              title: Text(b.label),
+              subtitle: b == selected
+                  ? const Text('預設銀行')
+                  : Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        onPressed: busy
+                            ? null
+                            : () => updateBanks(
+                                () => _saveBanks(
+                                  c,
+                                  b,
+                                  favorites.map((v) => v.id),
+                                ),
+                              ),
+                        child: const Text('設為預設'),
+                      ),
+                    ),
+              trailing: IconButton(
+                tooltip: '移除${b.label}',
+                icon: const Icon(Icons.remove_circle_outline),
+                onPressed: busy
+                    ? null
+                    : () => updateBanks(
+                        () => _saveBanks(c, b == selected ? null : selected, [
+                          for (final other in favorites)
+                            if (other != b) other.id,
+                        ]),
+                      ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -321,7 +441,7 @@ class _BankAppScreenState extends State<BankAppScreen> {
   @override
   Widget build(BuildContext context) {
     final current = AppScope.of(context).data.bankApp;
-    if (BankLauncher.canListAndroidApps) return _androidPicker(current);
+    if (BankLauncher.android) return _androidPicker();
     final choices = [
       ...bankApps,
       if (current != null && !bankApps.any((b) => b.id == current.id)) current,
@@ -376,50 +496,13 @@ class _BankAppScreenState extends State<BankAppScreen> {
   }
 }
 
-class _InstalledAppIcon extends StatefulWidget {
-  const _InstalledAppIcon({required this.id});
-  final String id;
-
-  @override
-  State<_InstalledAppIcon> createState() => _InstalledAppIconState();
-}
-
-class _InstalledAppIconState extends State<_InstalledAppIcon> {
-  late final Future<Uint8List?> image = BankLauncher.androidAppIcon(widget.id);
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    Widget fallback() => ColoredBox(
-      color: colors.surfaceContainerHighest,
-      child: Icon(
-        Icons.apps_outlined,
-        color: colors.onSurfaceVariant,
-        size: 22,
-      ),
-    );
-    return SizedBox.square(
-      dimension: 40,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: FutureBuilder<Uint8List?>(
-          future: image,
-          builder: (context, snapshot) => snapshot.data == null
-              ? fallback()
-              : Image.memory(
-                  snapshot.data!,
-                  fit: BoxFit.contain,
-                  excludeFromSemantics: true,
-                  errorBuilder: (context, error, stack) => fallback(),
-                ),
-        ),
-      ),
-    );
-  }
-}
-
 class RecipientBankCard extends StatefulWidget {
-  const RecipientBankCard({super.key, required this.member});
+  const RecipientBankCard({
+    super.key,
+    required this.member,
+    required this.amount,
+  });
+  final int? amount;
   final Member member;
   @override
   State<RecipientBankCard> createState() => _RecipientBankCardState();
@@ -440,51 +523,10 @@ class _RecipientBankCardState extends State<RecipientBankCard> {
       final number = await repository.readFriendAccount(id);
       if (number == null) throw StateError('missing');
       if (!mounted) return;
-      await copyAccount(number);
+      await BankLauncher.copyAccount(number);
       if (mounted) setState(() => status = '已複製收款帳號');
     } catch (_) {
       if (mounted) setState(() => status = '無法複製帳號，請到常用朋友確認收款資料。');
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  Future<void> launch(BankAppChoice? selected) async {
-    if (busy) return;
-    if (selected == null) {
-      await openPage<void>(context, const BankAppScreen());
-      return;
-    }
-    setState(() {
-      busy = true;
-      status = null;
-    });
-    try {
-      if (!BankLauncher.supportsDirectOpen(selected)) {
-        if (!await BankLauncher.openOfficialPage(selected) && mounted) {
-          setState(() => status = '無法開啟商店頁面，請手動打開銀行 App。');
-        }
-        return;
-      }
-      if (await BankLauncher.open(selected) || !mounted) return;
-      if (bankApps.any((b) => b.id == selected.id)) {
-        final viewStore = await confirmAction(
-          context,
-          '無法開啟${selected.label}',
-          '請確認手機已安裝此 App。也可以前往官方商店頁面查看。',
-          '前往商店',
-        );
-        if (viewStore &&
-            mounted &&
-            !await BankLauncher.openOfficialPage(selected) &&
-            mounted) {
-          setState(() => status = '無法開啟商店頁面，請手動打開銀行 App。');
-        }
-      } else {
-        setState(() => status = '無法開啟所選項目，請在「我的轉帳 App」重新選取。');
-      }
-    } catch (_) {
-      if (mounted) setState(() => status = '無法開啟選定項目，請手動打開銀行 App。');
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -498,14 +540,6 @@ class _RecipientBankCardState extends State<RecipientBankCard> {
         .firstOrNull;
     final bankCode = friend?.bankCode;
     final lastFour = friend?.lastFour;
-    final choice = data.bankApp;
-    final launchLabel = choice == null
-        ? '選擇我的轉帳 App'
-        : choice.id.startsWith('ios-shortcut:')
-        ? '執行捷徑：${choice.label}'
-        : BankLauncher.supportsDirectOpen(choice)
-        ? '開啟${choice.label}'
-        : '從 App Store 查看${choice.label}';
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -533,13 +567,15 @@ class _RecipientBankCardState extends State<RecipientBankCard> {
                     icon: const Icon(Icons.copy),
                     label: const Text('複製收款帳號'),
                   ),
-                OutlinedButton.icon(
-                  onPressed: busy ? null : () => launch(choice),
-                  icon: const Icon(Icons.open_in_new),
-                  label: Text(launchLabel),
+                CopyTransferButton(
+                  key: ValueKey(widget.amount),
+                  name: widget.member.name,
+                  amount: widget.amount,
+                  friend: friend,
                 ),
               ],
             ),
+            const BankOpenActions(),
             if (status != null)
               Semantics(liveRegion: true, child: Text(status!)),
             const SizedBox(height: 6),

@@ -29,6 +29,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
   final _billFocus = FocusNode();
   late final _cash = _CashDraft(widget.originalMeal);
   String? _saveError;
+  bool _usedLastAttendees = false;
   String? _lastAttendeesNotice;
   bool _payerWasRemoved = false;
   bool _addingPayer = false;
@@ -89,13 +90,14 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
   }
 
   void _addLastAttendees(List<String> ids, int skipped) {
-    if (_saving || _lastAttendeesNotice != null) return;
+    if (_saving || _usedLastAttendees) return;
     _billFocus.unfocus();
     setState(() {
       final before = _attendees.length;
       _attendees.addAll(ids);
       final added = _attendees.length - before;
       final note = skipped == 0 ? '' : '略過 $skipped 位，可手動補上。';
+      _usedLastAttendees = true;
       _lastAttendeesNotice = '已新增 $added 位出席者。$note';
       _saveError = null;
     });
@@ -104,6 +106,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
   void _selectAttendee(String id, bool selected) {
     _billFocus.unfocus();
     setState(() {
+      _lastAttendeesNotice = null;
       if (selected) {
         _attendees.add(id);
       } else {
@@ -199,11 +202,104 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     });
   }
 
+  Widget _attendance(
+    Map<String, String> people,
+    Map<String, String> attending,
+    Map<String, String> savedPeople,
+  ) {
+    final available = people.entries.where(
+      (p) => !attending.containsKey(p.key),
+    );
+    final regular = available.where((p) => savedPeople.containsKey(p.key));
+    final local = available.where((p) => !savedPeople.containsKey(p.key));
+    final style = Theme.of(context).textTheme.titleSmall;
+
+    Widget names(
+      Iterable<MapEntry<String, String>> entries, {
+      required bool selected,
+    }) => Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        for (final person in entries)
+          FilterChip(
+            key: ValueKey('meal-attendee-${person.key}'),
+            showCheckmark: false,
+            padding: EdgeInsets.zero,
+            labelPadding: EdgeInsets.zero,
+            // FilterChip 預設只顯示一行。把留白與圖示放進標籤，
+            // 讓量測高度時就能依實際可用寬度換行。
+            label: Builder(
+              builder: (context) => DefaultTextStyle(
+                style: DefaultTextStyle.of(context).style,
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 48),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 7,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (selected) ...[
+                        const Icon(Icons.close, size: 18),
+                        const SizedBox(width: 6),
+                      ],
+                      Flexible(
+                        child: Text(
+                          person.value,
+                          semanticsLabel: selected
+                              ? '移除出席者${person.value}'
+                              : '加入出席者${person.value}',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            materialTapTargetSize: MaterialTapTargetSize.padded,
+            selected: selected,
+            onSelected: _saving
+                ? null
+                : (yes) => _selectAttendee(person.key, yes),
+          ),
+      ],
+    );
+
+    return TextFieldTapRegion(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text('已選 ${attending.length} 人', style: style),
+          ),
+          if (attending.isNotEmpty) names(attending.entries, selected: true),
+          if (regular.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              regular.any((p) => p.key == quickMealSelfId) ? '自己與常用朋友' : '常用朋友',
+              style: style,
+            ),
+            names(regular, selected: false),
+          ],
+          if (local.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text('可重新加入這餐', style: style),
+            names(local, selected: false),
+          ],
+        ],
+      ),
+    );
+  }
+
   Future<void> _addGuest() => editName(
     context,
-    title: '新增臨時參與者',
+    title: '只加入這餐',
     initial: '',
-    helperText: '多人可用頓號或換行分隔，例如「小林、小安」。',
+    helperText: '不會存進常用朋友。多人可用頓號或換行分隔。',
     maxLines: 3,
     save: (value) async {
       final names = value
@@ -213,6 +309,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
           .toList();
       if (names.isEmpty) throw const FormatException('請輸入參與者的名字。');
       setState(() {
+        _lastAttendeesNotice = null;
         for (final name in names) {
           String id;
           do {
@@ -231,6 +328,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     await editName(
       context,
       title: '新增常用朋友',
+      helperText: '儲存後可在每次聚餐勾選。這餐要出席，請再點選名字。',
       initial: '',
       save: (name) async {
         await controller.change((repo) => repo.createFriend(name));
@@ -480,11 +578,9 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                           crossAxisAlignment: WrapCrossAlignment.center,
                           spacing: 8,
                           children: [
-                            SectionTitle(
-                              original == null ? '今天有哪些人' : '這餐有哪些人',
-                            ),
+                            const SectionTitle('這餐有哪些人？'),
                             if (original == null &&
-                                _lastAttendeesNotice == null &&
+                                !_usedLastAttendees &&
                                 reusableIds.isNotEmpty)
                               TextButton(
                                 onPressed: _saving
@@ -506,25 +602,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                             child: Text(_lastAttendeesNotice!),
                           ),
                         ),
-                      TextFieldTapRegion(
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            for (final person in people.entries)
-                              FilterChip(
-                                key: ValueKey('meal-attendee-${person.key}'),
-                                label: Text(person.value),
-                                materialTapTargetSize:
-                                    MaterialTapTargetSize.padded,
-                                selected: attending.containsKey(person.key),
-                                onSelected: _saving
-                                    ? null
-                                    : (yes) => _selectAttendee(person.key, yes),
-                              ),
-                          ],
-                        ),
-                      ),
+                      _attendance(people, attending, savedPeople),
                       Wrap(
                         spacing: 4,
                         children: [
@@ -532,12 +610,12 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                             key: const ValueKey('meal-add-guest'),
                             onPressed: _saving ? null : _addGuest,
                             icon: const Icon(Icons.person_add_alt_1_outlined),
-                            label: const Text('新增臨時參與者'),
+                            label: const Text('只加入這餐'),
                           ),
                           TextButton(
                             key: const ValueKey('meal-add-friend'),
                             onPressed: _saving ? null : _addFriend,
-                            child: const Text('新增朋友'),
+                            child: const Text('新增常用朋友'),
                           ),
                         ],
                       ),

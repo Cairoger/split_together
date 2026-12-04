@@ -351,7 +351,11 @@ class _RepaymentFormState extends State<_RepaymentForm> {
                     }),
             ),
             if (from == group.self.id && to != null)
-              RecipientBankCard(key: ValueKey(to), member: group.member(to)),
+              RecipientBankCard(
+                key: ValueKey(to),
+                member: group.member(to),
+                amount: invalid == null ? Money.parse(_amount.text) : null,
+              ),
             const SizedBox(height: 12),
             TextFormField(
               controller: _amount,

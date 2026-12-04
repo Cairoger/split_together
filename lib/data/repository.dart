@@ -23,7 +23,10 @@ abstract interface class SplitRepository {
   Future<void> saveQuickMeal(QuickMeal meal);
   Future<void> updateQuickMeal(QuickMeal original, QuickMeal updated);
   Future<void> setQuickMealPersonalExpense(String mealId, bool recorded);
-  Future<void> setBankApp(BankAppChoice? choice);
+  Future<void> setBankApp(
+    BankAppChoice? choice, {
+    List<String> favorites = const [],
+  });
   Future<void> setFriendAccount(
     String friendId,
     String? bankCode,

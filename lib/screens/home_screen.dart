@@ -224,22 +224,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   subtitle: LedgerAmount(
                     '群組總消費 · ${Money.format(g.totalExpense)}',
                   ),
-                  children: [
-                    if (g.expenses.isEmpty)
-                      const ListTile(title: Text('尚無消費紀錄')),
-                    for (final category in g.expenseByCategory.entries)
-                      ListTile(
-                        title: Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 12,
-                          children: [
-                            Text(category.key),
-                            LedgerAmount(Money.format(category.value)),
-                          ],
-                        ),
-                      ),
-                  ],
+                  children: [GroupExpenseBreakdown(g)],
                 ),
               ),
           ],
@@ -451,8 +436,8 @@ class _SettingsState extends State<_Settings> {
               const Divider(height: 1, indent: 56),
               ListTile(
                 leading: const Icon(Icons.account_balance_outlined),
-                title: const Text('我的轉帳 App'),
-                subtitle: Text(c.data.bankApp?.label ?? '尚未選擇'),
+                title: Text(bankSettingsTitle),
+                subtitle: Text(c.data.selectedBank?.label ?? '尚未選擇'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => openPage<void>(context, const BankAppScreen()),
               ),
