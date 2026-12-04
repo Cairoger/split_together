@@ -105,7 +105,67 @@ Future<QuickMeal> saveFour(MemorySplitRepository repo) async {
   return (await repo.load()).quickMeals.single;
 }
 
+class _ReadFailure extends MemorySplitRepository {
+  bool failRead = false;
+  int writes = 0;
+  @override
+  Future<void> updateQuickMeal(QuickMeal original, QuickMeal updated) async {
+    await super.updateQuickMeal(original, updated);
+    writes++;
+    failRead = true;
+  }
+
+  @override
+  Future<AppData> load() async {
+    if (failRead) throw StateError('測試讀取失敗');
+    return super.load();
+  }
+}
+
 void main() {
+  testWidgets('寫入成功但重讀失敗只重新讀取，不再寫入', (tester) async {
+    final repo = _ReadFailure();
+    await saveFour(repo);
+    await openEditor(tester, repo);
+    await enter(tester, byKey('meal-amount'), '1600');
+    await click(tester, byKey('meal-save'));
+    await click(tester, find.text('確認更新'));
+    expect(find.textContaining('這餐已儲存'), findsOneWidget);
+    expect(find.text('再試一次'), findsNothing);
+    await click(tester, find.text('重新讀取'));
+    repo.failRead = false;
+    await click(tester, find.text('重新讀取'));
+    expect(repo.writes, 1);
+    expect((await repo.load()).quickMeals.single.total, 160000);
+  });
+
+  testWidgets('編輯衝突不覆蓋，查看最新版前可取消並保留草稿', (tester) async {
+    final repo = MemorySplitRepository();
+    final old = await saveFour(repo);
+    await openEditor(tester, repo);
+    await enter(tester, byKey('meal-amount'), '1600');
+    final newer = old.edited(
+      total: 200000,
+      people: old.people,
+      payments: {old.payerId!: 200000},
+      changeReceived: {},
+    );
+    await repo.updateQuickMeal(old, newer);
+    await click(tester, byKey('meal-save'));
+    await click(tester, find.text('確認更新'));
+    expect(find.text('這餐已有更新'), findsOneWidget);
+    expect(find.text('再試一次'), findsNothing);
+    await click(tester, find.text('查看最新版'));
+    await click(tester, find.text('取消'));
+    expect(await fieldValue(tester, 'meal-amount'), '1600');
+    await click(tester, find.text('查看最新版'));
+    await click(tester, find.text('捨棄修改並查看'));
+    expect(find.text('開啟測試紀錄'), findsOneWidget);
+    expect((await repo.load()).quickMeals.single.total, 200000);
+    await click(tester, find.text('開啟測試紀錄'));
+    expect(await fieldValue(tester, 'meal-amount'), '2000');
+  });
+
   testWidgets('編輯帶入封存朋友、歷史姓名、臨時名單及多人交付與分拿，新增臨時人不撞號', (tester) async {
     final repo = MemorySplitRepository();
     final friend = await repo.createFriend('小林');

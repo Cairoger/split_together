@@ -98,6 +98,10 @@ FriendAccount? validateFriendAccount(String? bankCode, String? accountNumber) {
   return (name: name, friendId: id);
 }
 
+class QuickMealConflict extends FormatException {
+  const QuickMealConflict() : super('這餐已有更新');
+}
+
 /// Each storage implementation applies these changes to the latest committed
 /// group in one atomic operation, including checking current balances.
 abstract class LedgerRepository implements SplitRepository {
@@ -113,7 +117,7 @@ abstract class LedgerRepository implements SplitRepository {
     }
     if (saved.sameContents(updated)) return saved;
     if (!saved.sameContents(original)) {
-      throw const FormatException('這餐已被修改，請重新開啟後再編輯。');
+      throw const QuickMealConflict();
     }
     final next = saved.edited(
       total: updated.total,
@@ -125,7 +129,7 @@ abstract class LedgerRepository implements SplitRepository {
     if (!original.recordedAsPersonalExpense &&
         saved.recordedAsPersonalExpense &&
         !next.recordedAsPersonalExpense) {
-      throw const FormatException('這餐的記帳狀態已變更，請重新開啟後再編輯。');
+      throw const QuickMealConflict();
     }
     if (!next.sameContents(updated)) {
       throw const FormatException('更新內容與原紀錄的分攤或姓名不符，請重新確認。');

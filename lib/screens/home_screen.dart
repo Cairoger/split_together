@@ -13,6 +13,16 @@ import 'personal_expenses_view.dart';
 import 'quick_meal_result_screen.dart';
 import 'quick_meal_screen.dart';
 
+List<Ledger> _recentGroups(AppData data) =>
+    [...data.groups]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+
+Future<void> _createGroup(BuildContext context) async {
+  final id = await openPage<String>(context, const GroupFormScreen());
+  if (id != null && context.mounted) {
+    await openPage(context, GroupScreen(groupId: id));
+  }
+}
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
   @override
@@ -22,13 +32,6 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int tab = 0;
   bool archived = false;
-
-  Future<void> create() async {
-    final id = await openPage<String>(context, const GroupFormScreen());
-    if (id != null && mounted) {
-      await openPage(context, GroupScreen(groupId: id));
-    }
-  }
 
   Future<void> quickExpense(List<Ledger> active) async {
     if (active.isEmpty) {
@@ -68,21 +71,20 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final data = AppScope.of(context).data;
-    final groups = [...data.groups]
-      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final groups = _recentGroups(data);
     final active = groups.where((g) => !g.archived).toList();
     final visible = groups.where((g) => g.archived == archived).toList();
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          [appName, '群組', '我的支出', '統計', '設定'][tab],
+          [appName, '群組帳本', '我的支出', '設定'][tab],
           style: const TextStyle(fontWeight: FontWeight.w700),
         ),
         actions: [
-          if (tab < 2)
+          if (tab == 1)
             IconButton(
               tooltip: '新增群組',
-              onPressed: create,
+              onPressed: () => _createGroup(context),
               icon: const Icon(Icons.group_add_outlined),
             ),
           const SizedBox(width: 6),
@@ -128,10 +130,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         ?.copyWith(fontWeight: FontWeight.w700),
                   ),
                 ),
-                TextButton(
+                OutlinedButton.icon(
                   onPressed: () =>
                       openPage<void>(context, const QuickMealHistoryScreen()),
-                  child: const Text('全部聚餐紀錄'),
+                  icon: const Icon(Icons.history),
+                  label: const Text('全部聚餐紀錄'),
                 ),
               ],
             ),
@@ -143,33 +146,25 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             for (final meal in data.quickMeals.take(3))
               QuickMealHistoryTile(meal: meal),
-            const SectionTitle('群組帳本'),
-            _Summary(groups: groups),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () => quickExpense(active),
-              icon: const Icon(Icons.add),
-              label: const Text('新增消費'),
-            ),
-            if (active.isEmpty)
-              TextButton.icon(
-                onPressed: create,
-                icon: const Icon(Icons.group_add_outlined),
-                label: const Text('建立群組'),
-              )
-            else
-              const SectionTitle('近期群組'),
-            for (final g in active.take(4)) _GroupCard(g),
-            if (active.length > 4)
-              TextButton(
-                onPressed: () => setState(() => tab = 1),
-                child: const Text('查看全部群組'),
-              ),
           ],
         ),
         1 => PageBody(
           key: const PageStorageKey('home-groups'),
           children: [
+            FilledButton.icon(
+              onPressed: () => quickExpense(active),
+              icon: const Icon(Icons.add),
+              label: const Text('新增消費'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () =>
+                  openPage<void>(context, const _GroupStatistics()),
+              icon: const Icon(Icons.bar_chart_outlined),
+              label: const Text('跨群組統計'),
+            ),
+            if (groups.isNotEmpty) _Summary(groups: groups),
+            const SizedBox(height: 12),
             Wrap(
               spacing: 8,
               children: [
@@ -194,7 +189,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 action: archived
                     ? null
                     : OutlinedButton(
-                        onPressed: create,
+                        onPressed: () => _createGroup(context),
                         child: const Text('建立群組'),
                       ),
               ),
@@ -202,33 +197,6 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         2 => const PersonalExpensesView(key: PageStorageKey('home-expenses')),
-        3 => PageBody(
-          key: const PageStorageKey('home-statistics'),
-          children: [
-            const SectionTitle('各群組消費'),
-            if (groups.isEmpty)
-              EmptyCard(
-                Icons.bar_chart,
-                '尚無群組統計',
-                '建立群組並記錄消費後，即可查看各分類合計。',
-                action: OutlinedButton(
-                  onPressed: create,
-                  child: const Text('建立群組'),
-                ),
-              ),
-            for (final g in groups)
-              Card(
-                child: ExpansionTile(
-                  key: PageStorageKey(g.id),
-                  title: Text(g.name),
-                  subtitle: LedgerAmount(
-                    '群組總消費 · ${Money.format(g.totalExpense)}',
-                  ),
-                  children: [GroupExpenseBreakdown(g)],
-                ),
-              ),
-          ],
-        ),
         _ => const _Settings(key: PageStorageKey('home-settings')),
       },
       bottomNavigationBar: NavigationBar(
@@ -236,9 +204,9 @@ class _HomeScreenState extends State<HomeScreen> {
         onDestinationSelected: (v) => setState(() => tab = v),
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home),
-            label: '首頁',
+            icon: Icon(Icons.restaurant_outlined),
+            selectedIcon: Icon(Icons.restaurant),
+            label: '聚餐',
           ),
           NavigationDestination(
             icon: Icon(Icons.groups_outlined),
@@ -251,15 +219,49 @@ class _HomeScreenState extends State<HomeScreen> {
             label: '我的支出',
           ),
           NavigationDestination(
-            icon: Icon(Icons.bar_chart_outlined),
-            selectedIcon: Icon(Icons.bar_chart),
-            label: '統計',
-          ),
-          NavigationDestination(
             icon: Icon(Icons.settings_outlined),
             selectedIcon: Icon(Icons.settings),
             label: '設定',
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GroupStatistics extends StatelessWidget {
+  const _GroupStatistics();
+
+  @override
+  Widget build(BuildContext context) {
+    final groups = _recentGroups(AppScope.of(context).data);
+    return Scaffold(
+      appBar: AppBar(title: const Text('跨群組統計')),
+      body: PageBody(
+        key: const PageStorageKey('home-statistics'),
+        children: [
+          const SectionTitle('各群組消費'),
+          if (groups.isEmpty)
+            EmptyCard(
+              Icons.bar_chart,
+              '尚無群組統計',
+              '建立群組並記錄消費後，即可查看各分類合計。',
+              action: OutlinedButton(
+                onPressed: () => _createGroup(context),
+                child: const Text('建立群組'),
+              ),
+            ),
+          for (final g in groups)
+            Card(
+              child: ExpansionTile(
+                key: PageStorageKey(g.id),
+                title: Text(g.name),
+                subtitle: LedgerAmount(
+                  '群組總消費 · ${Money.format(g.totalExpense)}',
+                ),
+                children: [GroupExpenseBreakdown(g)],
+              ),
+            ),
         ],
       ),
     );

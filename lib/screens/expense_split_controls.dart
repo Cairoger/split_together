@@ -15,6 +15,7 @@ class ExpenseSplitControls extends StatefulWidget {
     required this.values,
     required this.exactDrafts,
     required this.onValueChanged,
+    required this.onResetPortions,
     required this.onExactChanged,
     required this.onSplitRemainder,
   });
@@ -26,6 +27,7 @@ class ExpenseSplitControls extends StatefulWidget {
   final Map<String, int> values;
   final Map<String, String> exactDrafts;
   final void Function(String, int) onValueChanged;
+  final VoidCallback onResetPortions;
   final void Function(String, String) onExactChanged;
   final ValueChanged<String> onSplitRemainder;
 
@@ -265,7 +267,21 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
           children: [
             if (byWeight) ...[
               const SizedBox(height: 8),
-              Text('總份數 $total 份', style: theme.textTheme.titleSmall),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  Text('總份數 $total 份', style: theme.textTheme.titleSmall),
+                  TextButton(
+                    key: const ValueKey('weight-reset'),
+                    onPressed: parts.any((part) => part.value != 1)
+                        ? widget.onResetPortions
+                        : null,
+                    child: const Text('全部改為 1 份'),
+                  ),
+                ],
+              ),
               const SizedBox(height: 8),
               ClipRRect(
                 key: const ValueKey('weight-bar'),

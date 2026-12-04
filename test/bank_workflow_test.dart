@@ -93,7 +93,7 @@ void main() {
     expect(calls, isEmpty);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    await tapLabel(tester, '首頁');
+    await tapLabel(tester, '群組');
     await tapLabel(tester, '旅伴');
     await tapLabel(tester, '智慧結算');
     String? sharedList;

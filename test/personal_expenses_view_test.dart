@@ -73,27 +73,35 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('我的支出'));
     await tester.pumpAndSettle();
-    final header = find.widgetWithText(
-      Card,
-      '本月總額 · ${now.year} 年 ${now.month} 月',
-    );
+    final header = find.widgetWithText(Card, '${now.month} 月我的餐費');
     expect(
       find.descendant(of: header, matching: find.text(r'NT$300')),
       findsOneWidget,
     );
-    expect(find.text('全部支出明細'), findsOneWidget);
+    expect(find.text('當月支出明細'), findsOneWidget);
     final currentTile = find.byKey(const ValueKey('personal-expense-current'));
     final previousTile = find.byKey(
       const ValueKey('personal-expense-previous'),
     );
-    expect(
-      tester.getTopLeft(currentTile).dy,
-      lessThan(tester.getTopLeft(previousTile).dy),
-    );
+    expect(previousTile, findsNothing);
     for (final (tile, meal, amount) in [
       (currentTile, current, r'NT$300'),
       (previousTile, previous, r'NT$125'),
     ]) {
+      if (tile == previousTile) {
+        await tester.tap(find.byTooltip('上個月'));
+        await tester.pumpAndSettle();
+        expect(currentTile, findsNothing);
+        expect(find.text(r'NT$125'), findsNWidgets(2));
+        await tester.tap(find.text('設定'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('我的支出'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('${previous.createdAt.toLocal().month} 月我的餐費'),
+          findsOneWidget,
+        );
+      }
       expect(
         find.descendant(of: tile, matching: find.text('快速聚餐')),
         findsOneWidget,
@@ -111,6 +119,8 @@ void main() {
       );
     }
 
+    await tester.tap(find.byTooltip('下個月'));
+    await tester.pumpAndSettle();
     await tester.tap(currentTile);
     await tester.pumpAndSettle();
     expect(
@@ -127,7 +137,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(currentTile, findsNothing);
-    expect(previousTile, findsOneWidget);
+    expect(previousTile, findsNothing);
     expect(
       find.descendant(of: header, matching: find.text(r'NT$0')),
       findsOneWidget,
@@ -135,9 +145,89 @@ void main() {
     expect((await repo.load()).quickMeals, hasLength(2));
   });
 
+  test('十一月與十二月的清單與總額使用同一個月份，忽略未記帳與找零', () async {
+    final repo = MemorySplitRepository();
+    final nov = dinner('nov', DateTime(2026, 11, 30), 60000);
+    const id = 'dec';
+    final a = quickMealGuestId(id, 1),
+        b = quickMealGuestId(id, 2),
+        c = quickMealGuestId(id, 3);
+    final dec = QuickMeal(
+      id: id,
+      createdAt: DateTime(2026, 12, 1),
+      total: 219600,
+      people: {quickMealSelfId: '我', a: '甲', b: '乙', c: '丙'},
+      payments: {quickMealSelfId: 60000, a: 160000},
+      changeReceived: {b: 400},
+    );
+    for (final meal in [
+      nov,
+      dec,
+      dinner('ignored', DateTime(2026, 12, 2), 80000),
+    ]) {
+      await repo.saveQuickMeal(meal);
+    }
+    await repo.setQuickMealPersonalExpense(id, true);
+    await repo.setQuickMealPersonalExpense(nov.id, true);
+    final data = await repo.load();
+    for (final (month, expected, amount) in [
+      (11, nov.id, 30000),
+      (12, dec.id, 54900),
+    ]) {
+      final result = data.personalExpenses(
+        DateTime(2026, month),
+        monthOnly: true,
+      );
+      expect(result.monthTotal, amount);
+      expect(result.meals.single.id, expected);
+      expect(result.meals.single.selfShare, amount);
+    }
+  });
+
+  testWidgets('切換分頁保留月份與捲動位置，月內依聚餐日期排序', (tester) async {
+    final repo = MemorySplitRepository();
+    final now = DateTime.now();
+    for (var day = 1; day <= 16; day++) {
+      final meal = dinner(
+        'day-$day',
+        DateTime(now.year, now.month - 1, day),
+        day * 200,
+      );
+      await repo.saveQuickMeal(meal);
+      await repo.setQuickMealPersonalExpense(meal.id, true);
+    }
+    await tester.pumpWidget(SplitTogetherApp(repository: repo));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder f) async {
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('我的支出'));
+    await tap(find.byTooltip('上個月'));
+    Finder tile(int day) => find.byKey(ValueKey('personal-expense-day-$day'));
+    expect(
+      tester.getTopLeft(tile(16)).dy,
+      lessThan(tester.getTopLeft(tile(15)).dy),
+    );
+    final list = find.byType(ListView);
+    await tester.drag(list, const Offset(0, -580));
+    await tester.pumpAndSettle();
+    final scroll = find
+        .descendant(of: list, matching: find.byType(Scrollable))
+        .first;
+    double offset() => tester.state<ScrollableState>(scroll).position.pixels;
+    final before = offset();
+    expect(before, greaterThan(0));
+    await tap(find.text('設定'));
+    await tap(find.text('我的支出'));
+    expect(offset(), closeTo(before, 1));
+    expect(find.text('快速聚餐'), findsWidgets);
+  });
+
   testWidgets('深色模式、320 dp 與放大字體可開啟空白支出並閱讀引導', (tester) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(320, 700);
+    tester.view.physicalSize = const Size(320, 540);
     tester.platformDispatcher.textScaleFactorTestValue = 1.6;
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
@@ -149,7 +239,15 @@ void main() {
     await tester.tap(find.text('我的支出'));
     await tester.pumpAndSettle();
     expect(find.text(r'NT$0'), findsOneWidget);
-    expect(find.text('在聚餐結果點『記入我的支出』，就會出現在這裡'), findsOneWidget);
+    await tester.tap(find.byTooltip('上個月'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('回到本月'));
+    await tester.pumpAndSettle();
+    expect(find.text('${DateTime.now().month} 月我的餐費'), findsOneWidget);
+    final hint = find.text('在聚餐結果點『記入我的支出』，就會出現在這裡');
+    await tester.ensureVisible(hint);
+    await tester.pumpAndSettle();
+    expect(hint, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

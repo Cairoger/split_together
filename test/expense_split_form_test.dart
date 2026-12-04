@@ -49,6 +49,7 @@ Future<void> _launch(
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   await tester.pumpWidget(SplitTogetherApp(repository: repo));
   await tester.pumpAndSettle();
+  await _tap(tester, find.text('群組'));
 }
 
 Future<void> _newExpense(WidgetTester tester, [String amount = '1200']) async {
@@ -102,6 +103,44 @@ Future<void> _openSaved(WidgetTester tester, String title) async {
 }
 
 void main() {
+  testWidgets('新增與編輯可一鍵重設勾選者的份數，未勾選者保留原草稿', (tester) async {
+    final repo = MemorySplitRepository();
+    await repo.createGroup('週末', '聚餐', ['小安', '小林', '小晴']);
+    final group = (await repo.load()).groups.single;
+    final excluded = group.members.singleWhere((m) => m.name == '小晴').id;
+    final ids = group.members.map((m) => m.id).where((id) => id != excluded);
+    final reset = _key('weight-reset');
+    await _launch(tester, repo, size: const Size(320, 540), scale: 1.6);
+    await _newExpense(tester, '600');
+    await _mode(tester, 'weight');
+    await _precise(tester, 'weight-value-$excluded', '7');
+    await _tap(tester, _key('expense-member-$excluded'));
+    await _tap(tester, _key('weight-plus-${group.self.id}'));
+    for (final id in ids) {
+      await _expectShare(tester, id, id == group.self.id ? 30000 : 15000);
+    }
+    await _show(tester, reset);
+    expect(find.text('全部改為 1 份'), findsOneWidget);
+    expect(tester.getSize(reset).height, greaterThanOrEqualTo(48));
+    await _tap(tester, reset);
+    expect(tester.widget<TextButton>(reset).onPressed, isNull);
+    expect(find.text('總份數 3 份'), findsOneWidget);
+    for (final id in ids) {
+      await _expectShare(tester, id, 20000);
+    }
+    await _tap(tester, _key('expense-member-$excluded'));
+    await _show(tester, _key('weight-value-$excluded'));
+    expect(find.text('7 份'), findsOneWidget);
+    await _tap(tester, _key('expense-save'));
+    await _openSaved(tester, '午餐');
+    await _tap(tester, reset);
+    await _tap(tester, _key('expense-save'));
+    final saved = (await repo.load()).groups.single.expenses.single;
+    expect(saved.inputs, {for (final m in group.members) m.id: 1});
+    expect(saved.shares, {for (final m in group.members) m.id: 15000});
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('窄螢幕大字體與長姓名仍可操作分攤，螢幕報讀說明超額及如何修正', (tester) async {
     const friendName = '阿明和大學同學一起回台南吃飯';
     final repo = MemorySplitRepository();

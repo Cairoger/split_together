@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:sqflite/sqflite.dart' show DatabaseException;
 
 import '../data/repository.dart';
 import '../domain.dart';
@@ -27,8 +28,19 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
   final _guests = <String, String>{};
   final _amount = TextEditingController();
   final _billFocus = FocusNode();
+  final _paymentSummary = GlobalKey();
+
+  void _showPaymentSummary() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _paymentSummary.currentContext;
+      if (target != null) Scrollable.ensureVisible(target);
+    });
+  }
+
   late final _cash = _CashDraft(widget.originalMeal);
   String? _saveError;
+  bool _conflict = false;
+  QuickMeal? _committed;
   bool _usedLastAttendees = false;
   String? _lastAttendeesNotice;
   bool _payerWasRemoved = false;
@@ -163,7 +175,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                 key: ValueKey('meal-payer-${person.key}'),
                 controlAffinity: ListTileControlAffinity.leading,
                 contentPadding: EdgeInsets.zero,
-                title: Text(person.value),
+                title: _CashName(person.value),
                 value: false,
                 onChanged: _saving
                     ? null
@@ -188,7 +200,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
           for (final person in candidates.entries)
             ListTile(
               key: ValueKey('meal-replacement-${person.key}'),
-              title: Text(person.value),
+              title: _CashName(person.value),
               onTap: () => Navigator.pop(sheet, person.key),
             ),
         ],
@@ -242,10 +254,8 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                     mainAxisSize: MainAxisSize.min,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      if (selected) ...[
-                        const Icon(Icons.close, size: 18),
-                        const SizedBox(width: 6),
-                      ],
+                      _MealAvatar(person.value),
+                      const SizedBox(width: 6),
                       Flexible(
                         child: Text(
                           person.value,
@@ -254,6 +264,10 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                               : '加入出席者${person.value}',
                         ),
                       ),
+                      if (selected) ...[
+                        const SizedBox(width: 6),
+                        const Icon(Icons.close, size: 18),
+                      ],
                     ],
                   ),
                 ),
@@ -336,6 +350,30 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     );
   }
 
+  Future<void> _showCashExample() => showDialog<void>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      scrollable: true,
+      title: const Text('多人付與找零怎麼填？'),
+      content: const Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(r'四人聚餐，帳單 NT$2,196，每人分攤 NT$549。'),
+          SectionTitle('先填實際交給店家的錢'),
+          Text(r'選自己先付，再點「新增付款人」選阿明。你交 NT$600，阿明交 NT$1,600，合計 NT$2,200。'),
+          SectionTitle(r'找零 NT$4 給了誰？'),
+          Text(r'選實際拿到找零的人。即使小安沒有先付，也可以選小安，他會自動帶入 NT$4。多人分拿時，分別填入各自拿到的金額。'),
+        ],
+      ),
+      actions: [
+        FilledButton(
+          onPressed: () => Navigator.pop(dialog),
+          child: const Text('回到這餐'),
+        ),
+      ],
+    ),
+  );
+
   Future<bool> _confirmUpdate(QuickMeal original, QuickMeal updated) async {
     final accepted = await showDialog<bool>(
       context: context,
@@ -385,7 +423,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
   }
 
   Future<void> _save(QuickMeal meal) async {
-    if (_saving || _confirming) return;
+    if (_saving || _confirming || _conflict || _committed != null) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final controller = AppScope.of(context);
     final original = widget.originalMeal;
@@ -400,23 +438,44 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       _saveError = null;
     });
     try {
-      await controller.change(
-        (repo) => original == null
-            ? repo.saveQuickMeal(meal)
-            : repo.updateQuickMeal(original, meal),
-      );
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _saveError = error is FormatException
-              ? '${error.message}\n輸入已保留，請再試一次。'
-              : '這次儲存失敗，輸入已保留。請確認裝置儲存空間後再試一次。';
-        });
+      if (original == null) {
+        await controller.repo.saveQuickMeal(meal);
+      } else {
+        await controller.repo.updateQuickMeal(original, meal);
       }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _conflict = error is QuickMealConflict;
+        // SQLite primary result code 13 is SQLITE_FULL.
+        final full = error is DatabaseException && error.getResultCode() == 13;
+        _saveError = _conflict
+            ? null
+            : [
+                '這餐尚未儲存，輸入已保留',
+                if (full) '裝置空間不足，請先釋放空間。',
+                if (error is FormatException) error.message,
+              ].join('\n');
+      });
       return;
     }
     if (!mounted) return;
+    _committed = meal;
+    await _readSaved(controller);
+  }
+
+  Future<void> _readSaved(AppController controller) async {
+    final meal = _committed!;
+    setState(() => _saving = true);
+    try {
+      await controller.refresh();
+    } catch (_) {
+      if (mounted) setState(() => _saving = false);
+      return;
+    }
+    if (!mounted) return;
+    final original = widget.originalMeal;
     if (original != null) {
       Navigator.pop(context, meal);
     } else {
@@ -426,8 +485,56 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     }
   }
 
+  Future<void> _viewLatest() async {
+    if (_saving || _confirming) return;
+    _confirming = true;
+    final discard = await confirmAction(
+      context,
+      '查看最新版？',
+      '這會捨棄目前未儲存的修改，回到最新的分帳結果。',
+      '捨棄修改並查看',
+    );
+    _confirming = false;
+    if (!mounted || !discard) return;
+    setState(() => _saving = true);
+    try {
+      await AppScope.of(context).refresh();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _saveError = '暫時無法讀取最新版，輸入已保留。';
+        });
+      }
+      return;
+    }
+    if (mounted) Navigator.pop(context);
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_committed != null) {
+      final controller = AppScope.of(context);
+      return PopScope(
+        canPop: !_saving,
+        // Leaving after a read failure must not expose the stale ledger.
+        onPopInvokedWithResult: (popped, result) {
+          if (popped && !_saving) controller.initialize();
+        },
+        child: Scaffold(
+          appBar: AppBar(title: const Text('已儲存')),
+          body: PageBody(
+            children: [
+              Text(_saving ? '正在讀取最新紀錄…' : '這餐已儲存，但暫時無法讀取最新紀錄。'),
+              FilledButton(
+                onPressed: _saving ? null : () => _readSaved(controller),
+                child: const Text('重新讀取'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     final theme = Theme.of(context);
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final data = AppScope.of(context).data;
@@ -444,7 +551,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     String? amountError;
     if (_amount.text.trim().isNotEmpty) {
       try {
-        total = Money.parse(_amount.text);
+        total = Money.parseTwd(_amount.text);
       } on FormatException catch (error) {
         amountError = error.message;
       }
@@ -456,10 +563,12 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
         if (!_cash.payers.containsKey(person.key)) person.key: person.value,
     };
     final paid = _cash.payments(total);
-    final difference = total == null ? null : paid.sum - total;
+    final difference = total == null || paid.errors.isNotEmpty
+        ? null
+        : paid.sum - total;
     final changeDue = difference != null && difference > 0 ? difference : 0;
     final change = _cash.change(changeDue);
-    final showChange = changeDue > 0 && paid.errors.isEmpty;
+    final showChange = changeDue > 0;
     final unassigned = changeDue - change.sum;
     final missing = [
       if (total == null) '有效的帳單總額',
@@ -494,6 +603,14 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_conflict)
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              '這餐已有更新',
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ),
         if (_saveError != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -507,10 +624,20 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
           ),
         FilledButton(
           key: const ValueKey('meal-save'),
-          onPressed: preview == null || _saving ? null : () => _save(preview!),
+          onPressed: _saving
+              ? null
+              : _conflict
+              ? _viewLatest
+              : preview == null
+              ? null
+              : () => _save(preview!),
           child: Text(
-            _saving
+            _conflict
+                ? '查看最新版'
+                : _saving
                 ? '儲存中…'
+                : _saveError != null
+                ? '再試一次'
                 : original == null
                 ? '儲存並看分帳結果'
                 : '預覽更新結果',
@@ -519,7 +646,10 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       ],
     );
     return PopScope(
-      canPop: !_saving,
+      canPop: !_saving && !_conflict,
+      onPopInvokedWithResult: (popped, result) {
+        if (!popped && _conflict && !_saving) _viewLatest();
+      },
       child: Scaffold(
         appBar: AppBar(
           title: Text(original == null ? '快速聚餐' : '編輯這餐'),
@@ -544,7 +674,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                 constraints.maxHeight >=
                     120 +
                         MediaQuery.textScalerOf(context)
-                            .scale(_saveError == null ? 48 : 144);
+                            .scale(_saveError == null && !_conflict ? 48 : 144);
             return Column(
               children: [
                 Expanded(
@@ -554,6 +684,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                         key: const ValueKey('meal-amount'),
                         controller: _amount,
                         focusNode: _billFocus,
+                        maxLines: null,
                         readOnly: _saving,
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
@@ -561,12 +692,18 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                         textInputAction: TextInputAction.done,
                         style: theme.textTheme.headlineSmall?.copyWith(
                           fontWeight: FontWeight.w700,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                         decoration: InputDecoration(
                           labelText: '帳單總額',
                           floatingLabelBehavior: FloatingLabelBehavior.always,
                           hintText: '0',
-                          prefixText: r'NT$ ',
+                          prefixText:
+                              _amount.text.trimLeft().toUpperCase().startsWith(
+                                r'NT$',
+                              )
+                              ? null
+                              : r'NT$ ',
                           errorText: amountError,
                           errorMaxLines: 3,
                         ),
@@ -619,68 +756,92 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                           ),
                         ],
                       ),
-                      const SectionTitle('誰先付？'),
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        children: [
+                          const SectionTitle('誰先付？'),
+                          TextButton.icon(
+                            onPressed: _saving ? null : _showCashExample,
+                            icon: const Icon(Icons.help_outline),
+                            label: const Text('多人付與找零怎麼填？'),
+                          ),
+                        ],
+                      ),
                       if (attending.isEmpty)
                         const Text('先勾選出席的人，再選付款人。')
                       else ...[
-                        _CashPeople(
-                          key: const ValueKey('meal-payers'),
-                          people: attending,
-                          drafts: _cash.payers,
-                          errors: paid.errors,
-                          isChange: false,
-                          bill: total,
-                          saving: _saving,
-                          onSelected: _selectPayer,
-                          onReplace: candidates.isEmpty
-                              ? null
-                              : (id) => _replacePayer(id, candidates),
-                          onAmount: (id, value) =>
-                              _editCash(() => _cash.payers[id] = value),
-                        ),
-                        _payerChoices(candidates),
-                        if (total != null && _cash.payers.length > 1)
-                          Card(
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Wrap(
-                                    spacing: 20,
-                                    runSpacing: 4,
+                        // 合計與付款欄一起建立，鍵盤收起時即使合計原本在畫面外也能捲到。
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _CashPeople(
+                              key: const ValueKey('meal-payers'),
+                              onPaymentsDone: _showPaymentSummary,
+                              people: attending,
+                              drafts: _cash.payers,
+                              errors: paid.errors,
+                              isChange: false,
+                              bill: total,
+                              saving: _saving,
+                              onSelected: _selectPayer,
+                              onReplace: candidates.isEmpty
+                                  ? null
+                                  : (id) => _replacePayer(id, candidates),
+                              onAmount: (id, value) =>
+                                  _editCash(() => _cash.payers[id] = value),
+                            ),
+                            _payerChoices(candidates),
+                            if (total != null && _cash.payers.length > 1)
+                              Card(
+                                key: _paymentSummary,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Text('帳單總額 ${Money.format(total)}'),
-                                      LedgerAmount(
-                                        '交給店家合計 ${Money.format(paid.sum)}',
+                                      Wrap(
+                                        spacing: 20,
+                                        runSpacing: 4,
+                                        children: [
+                                          LedgerAmount.detail(
+                                            '帳單總額 ${Money.format(total)}',
+                                          ),
+                                          if (difference != null)
+                                            LedgerAmount(
+                                              '交給店家合計 ${Money.format(paid.sum)}',
+                                            ),
+                                        ],
                                       ),
+                                      if (difference != null && difference < 0)
+                                        Text(
+                                          '還差 ${Money.format(-difference)}',
+                                          style: TextStyle(
+                                            color: theme.colorScheme.error,
+                                          ),
+                                        )
+                                      else if (difference == 0)
+                                        const Text('金額剛好，無須找零'),
+                                      _CashReveal(
+                                        key: const ValueKey('meal-change-due'),
+                                        child: showChange
+                                            ? LedgerAmount(
+                                                '找零 ${Money.format(changeDue)}',
+                                                color:
+                                                    theme.colorScheme.primary,
+                                              )
+                                            : null,
+                                      ),
+                                      if (paid.errors.isNotEmpty)
+                                        const Text('尚有付款金額未填妥。'),
                                     ],
                                   ),
-                                  if (difference! < 0)
-                                    Text(
-                                      '還差 ${Money.format(-difference)}',
-                                      style: TextStyle(
-                                        color: theme.colorScheme.error,
-                                      ),
-                                    )
-                                  else if (difference == 0 &&
-                                      paid.errors.isEmpty)
-                                    const Text('金額剛好，無須找零'),
-                                  _CashReveal(
-                                    key: const ValueKey('meal-change-due'),
-                                    child: showChange
-                                        ? LedgerAmount(
-                                            '找零 ${Money.format(changeDue)}',
-                                            color: theme.colorScheme.primary,
-                                          )
-                                        : null,
-                                  ),
-                                  if (paid.errors.isNotEmpty)
-                                    const Text('尚有付款金額未填妥。'),
-                                ],
+                                ),
                               ),
-                            ),
-                          ),
+                          ],
+                        ),
                         _CashReveal(
                           key: const ValueKey('meal-change-reveal'),
                           child: showChange
@@ -704,7 +865,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                                       ),
                                     ),
                                     for (final entry in change.amounts.entries)
-                                      Text(
+                                      LedgerAmount.detail(
                                         '${attending[entry.key]}拿到 ${Money.format(entry.value)}',
                                       ),
                                     Semantics(
@@ -712,6 +873,8 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                                       child: Text(
                                         _cash.receivers.isEmpty
                                             ? '請勾選拿到找零的人，應分配 ${Money.format(changeDue)}。'
+                                            : change.errors.isNotEmpty
+                                            ? '尚有找零金額未填妥。'
                                             : unassigned < 0
                                             ? '找零多分了 ${Money.format(-unassigned)}。'
                                             : unassigned > 0

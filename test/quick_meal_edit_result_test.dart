@@ -123,7 +123,7 @@ void main() {
     final repo = MemorySplitRepository();
     const id = 'monthly';
     final now = DateTime.now();
-    final date = DateTime(now.year, now.month, 1, 12);
+    final date = DateTime(now.year, now.month - 1, 1, 12);
     final friend = quickMealGuestId(id, 1);
     await repo.saveQuickMeal(
       QuickMeal(
@@ -142,6 +142,7 @@ void main() {
     await repo.setQuickMealPersonalExpense(id, true);
     await launch(t, repo);
     await tap(t, find.text('我的支出'));
+    await tap(t, find.byTooltip('上個月'));
     final tile = key('personal-expense-$id');
     expect(
       find.descendant(of: tile, matching: find.text(r'NT$300')),

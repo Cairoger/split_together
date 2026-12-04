@@ -15,7 +15,7 @@ class _CashInputs {
         continue;
       }
       try {
-        amounts[entry.key] = Money.parse(entry.value);
+        amounts[entry.key] = Money.parseTwd(entry.value);
       } on FormatException catch (error) {
         errors[entry.key] = error.message;
       }
@@ -88,13 +88,82 @@ class _CashDraft {
     if (receivers.isEmpty) return;
     final int bill;
     try {
-      bill = Money.parse(billText);
+      bill = Money.parseTwd(billText);
     } on FormatException {
       return;
     }
     final paid = payments(bill);
     if (paid.errors.isEmpty && paid.sum <= bill) receivers.clear();
   }
+}
+
+// 頭像只輔助辨認。姓名和操作由旁邊的文字完整顯示、報讀。
+class _MealAvatar extends StatelessWidget {
+  const _MealAvatar(this.name);
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final letters = name.trim().characters;
+    final skipNicknamePrefix =
+        letters.length > 1 && (letters.first == '小' || letters.first == '阿');
+    final initial = letters.isEmpty
+        ? '？'
+        : skipNicknamePrefix
+        ? letters.elementAt(1)
+        : letters.first;
+    return ExcludeSemantics(
+      child: Container(
+        width: 28,
+        height: 28,
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: theme.colorScheme.secondaryContainer,
+        ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            initial,
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: theme.colorScheme.onSecondaryContainer,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CashName extends StatelessWidget {
+  const _CashName(this.name, {this.role});
+  final String name;
+  final String? role;
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      _MealAvatar(name),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Wrap(
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(name),
+            if (role != null)
+              Text(
+                role!,
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: Theme.of(context).colorScheme.onPrimaryContainer,
+                ),
+              ),
+          ],
+        ),
+      ),
+    ],
+  );
 }
 
 class _CashPeople extends StatelessWidget {
@@ -109,12 +178,14 @@ class _CashPeople extends StatelessWidget {
     required this.onAmount,
     this.bill,
     this.onReplace,
+    this.onPaymentsDone,
   });
 
   final Map<String, String> people, drafts, errors;
   final bool isChange, saving;
   final int? bill;
   final ValueChanged<String>? onReplace;
+  final VoidCallback? onPaymentsDone;
   final void Function(String, bool) onSelected;
   final void Function(String, String) onAmount;
 
@@ -122,6 +193,7 @@ class _CashPeople extends StatelessWidget {
     if (drafts.length < 2 || !drafts.containsKey(id)) {
       return null;
     }
+    final last = id == people.keys.lastWhere(drafts.containsKey);
     return Padding(
       // 外框的浮動標籤會繪製於欄位上緣之外；也要保留放大後的空間給展收裁切區。
       padding: EdgeInsetsDirectional.only(
@@ -129,18 +201,44 @@ class _CashPeople extends StatelessWidget {
         top: MediaQuery.textScalerOf(context).scale(12),
         bottom: 8,
       ),
-      child: TextFormField(
-        key: ValueKey('meal-${isChange ? 'change' : 'payer'}-amount-$id'),
-        initialValue: drafts[id],
-        readOnly: saving,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        decoration: InputDecoration(
-          labelText: isChange ? '$name拿到的找零' : '$name交給店家多少',
-          prefixText: r'NT$ ',
-          errorText: errors[id],
-          errorMaxLines: 3,
+      // 讓「下一個」依畫面順序走訪金額，略過穿插的勾選及更換按鈕。
+      child: FocusTraversalOrder(
+        order: const NumericFocusOrder(1),
+        child: TextFormField(
+          key: ValueKey('meal-${isChange ? 'change' : 'payer'}-amount-$id'),
+          initialValue: drafts[id],
+          // 單行欄位會移除貼上的換行，把兩筆金額串成一筆。
+          maxLines: null,
+          textInputAction: last ? TextInputAction.done : TextInputAction.next,
+          onEditingComplete: () {
+            if (saving) return;
+            if (!last) {
+              if (!errors.containsKey(id)) FocusScope.of(context).nextFocus();
+              return;
+            }
+            FocusManager.instance.primaryFocus?.unfocus();
+            if (errors.isEmpty) onPaymentsDone?.call();
+          },
+          readOnly: saving,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            label: Text(
+              isChange ? '拿到的找零' : '交給店家多少',
+              semanticsLabel: isChange ? '$name拿到的找零' : '$name交給店家多少',
+            ),
+            floatingLabelBehavior: FloatingLabelBehavior.always,
+            prefixText: drafts[id]!.trimLeft().toUpperCase().startsWith(r'NT$')
+                ? null
+                : r'NT$ ',
+            errorText: errors[id],
+            errorMaxLines: 3,
+          ),
+          onChanged: (value) => onAmount(id, value),
         ),
-        onChanged: (value) => onAmount(id, value),
       ),
     );
   }
@@ -155,7 +253,10 @@ class _CashPeople extends StatelessWidget {
       minTileHeight: 48,
       selected: selected,
       selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
-      title: Text(name),
+      title: _CashName(
+        name,
+        role: selected && !singlePayer ? (isChange ? '拿找零' : '先付') : null,
+      ),
       subtitle: singlePayer
           ? LedgerAmount(bill == null ? '先付全額' : '先付全額 ${Money.format(bill!)}')
           : null,
@@ -163,49 +264,67 @@ class _CashPeople extends StatelessWidget {
       onChanged: saving ? null : (yes) => onSelected(id, yes!),
     );
     if (onReplace == null) return tile;
-    return Row(
-      children: [
-        Expanded(child: tile),
-        TextButton(
-          key: ValueKey('meal-replace-payer-$id'),
-          onPressed: saving ? null : () => onReplace!(id),
-          child: Semantics(
-            label: '更換付款人$name',
-            excludeSemantics: true,
-            child: const Text('更換'),
-          ),
-        ),
-      ],
+    final replace = TextButton(
+      key: ValueKey('meal-replace-payer-$id'),
+      onPressed: saving ? null : () => onReplace!(id),
+      child: Semantics(
+        label: '更換付款人$name',
+        excludeSemantics: true,
+        child: const Text('更換'),
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (box.maxWidth < 340 ||
+            MediaQuery.textScalerOf(context).scale(16) > 22) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              tile,
+              Align(alignment: Alignment.centerRight, child: replace),
+            ],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: tile),
+            replace,
+          ],
+        );
+      },
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return TextFieldTapRegion(
-      child: Material(
-        type: MaterialType.transparency,
-        clipBehavior: Clip.hardEdge,
-        child: Column(
-          children: [
-            for (final person in people.entries)
-              Column(
-                key: ValueKey(person.key),
-                children: [
-                  if (isChange || drafts.containsKey(person.key))
-                    _person(context, person.key, person.value),
-                  if (isChange)
-                    _amountField(context, person.key, person.value) ??
-                        const SizedBox.shrink()
-                  else
-                    // 保留每位出席者的動畫位置，切回單人時兩個欄位都能收合。
-                    _CashReveal(
-                      key: ValueKey('meal-payment-field-${person.key}'),
-                      expand: true,
-                      child: _amountField(context, person.key, person.value),
-                    ),
-                ],
-              ),
-          ],
+    return FocusTraversalGroup(
+      policy: OrderedTraversalPolicy(),
+      child: TextFieldTapRegion(
+        child: Material(
+          type: MaterialType.transparency,
+          clipBehavior: Clip.hardEdge,
+          child: Column(
+            children: [
+              for (final person in people.entries)
+                Column(
+                  key: ValueKey(person.key),
+                  children: [
+                    if (isChange || drafts.containsKey(person.key))
+                      _person(context, person.key, person.value),
+                    if (isChange)
+                      _amountField(context, person.key, person.value) ??
+                          const SizedBox.shrink()
+                    else
+                      // 保留每位出席者的動畫位置，切回單人時兩個欄位都能收合。
+                      _CashReveal(
+                        key: ValueKey('meal-payment-field-${person.key}'),
+                        expand: true,
+                        child: _amountField(context, person.key, person.value),
+                      ),
+                  ],
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -240,7 +359,8 @@ class _CashReveal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context)) {
+    if (MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.reduceMotionOf(context)) {
       return child ?? const SizedBox.shrink();
     }
     return AnimatedSwitcher(

@@ -24,6 +24,13 @@ class AppController extends ChangeNotifier {
     if (!_closed) notifyListeners();
   }
 
+  // Keep the current route and its draft alive if a local refresh fails.
+  Future<void> refresh() async {
+    _data = await repo.load();
+    error = null;
+    if (!_closed) notifyListeners();
+  }
+
   Future<T> change<T>(Future<T> Function(SplitRepository) action) async {
     final result = await action(repo);
     // A committed write must never look like a failed submission if reload fails.

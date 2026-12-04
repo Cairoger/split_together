@@ -40,7 +40,7 @@ void main() {
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     await openApp(tester, repo);
 
-    final summary = find.text('我的淨餘額');
+    final summary = find.text('開始聚餐分帳');
     expect(themeAt(tester, summary).brightness, Brightness.light);
     expect(
       themeAt(tester, summary).scaffoldBackgroundColor,
@@ -59,13 +59,14 @@ void main() {
     expect(dialog, findsOneWidget);
     expect(themeAt(tester, dialog).brightness, Brightness.dark);
     await tap(tester, '取消');
-    await tap(tester, '首頁');
+    await tap(tester, '聚餐');
     final dark = themeAt(tester, summary);
     expect(dark.scaffoldBackgroundColor, const Color(0xFF101A17));
     expect(dark.colorScheme.surface, const Color(0xFF192823));
     expect(dark.colorScheme.primary, const Color(0xFF71DFB9));
     expect(dark.colorScheme.error, const Color(0xFFFFAAA2));
 
+    await tap(tester, '群組');
     await tap(tester, '建立群組');
     await tap(tester, '儲存群組');
     final error = find.text('請輸入群組名稱');

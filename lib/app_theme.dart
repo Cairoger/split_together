@@ -42,6 +42,11 @@ ThemeData _buildTheme(Brightness brightness) {
     borderRadius: LedgerStyle.fieldRadius,
     borderSide: BorderSide(color: colors.outline),
   );
+  final focusSide = WidgetStateProperty.resolveWith<BorderSide?>(
+    (states) => states.contains(WidgetState.focused)
+        ? BorderSide(color: colors.onSurface, width: 2)
+        : null,
+  );
   return ThemeData(
     useMaterial3: true,
     colorScheme: colors,
@@ -52,19 +57,19 @@ ThemeData _buildTheme(Brightness brightness) {
         minimumSize: LedgerStyle.touchTarget,
         shape: componentShape,
         textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-      ),
+      ).copyWith(side: focusSide),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         minimumSize: LedgerStyle.touchTarget,
         shape: componentShape,
-      ),
+      ).copyWith(side: focusSide),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         minimumSize: LedgerStyle.touchTarget,
         shape: componentShape,
-      ),
+      ).copyWith(side: focusSide),
     ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(minimumSize: LedgerStyle.touchTarget),
@@ -131,6 +136,12 @@ ThemeData _buildTheme(Brightness brightness) {
       enabledBorder: fieldBorder,
       focusedBorder: fieldBorder.copyWith(
         borderSide: BorderSide(color: colors.primary, width: 2),
+      ),
+      errorBorder: fieldBorder.copyWith(
+        borderSide: BorderSide(color: colors.error),
+      ),
+      focusedErrorBorder: fieldBorder.copyWith(
+        borderSide: BorderSide(color: colors.error, width: 3),
       ),
       errorMaxLines: 4,
       filled: true,

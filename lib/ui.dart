@@ -104,12 +104,12 @@ class SectionTitle extends StatelessWidget {
 }
 
 class LedgerAmount extends StatelessWidget {
-  const LedgerAmount(
-    this.text, {
-    super.key,
-    this.prominent = false,
-    this.color,
-  });
+  const LedgerAmount(this.text, {super.key, this.prominent = false, this.color})
+    : _detail = false;
+  const LedgerAmount.detail(this.text, {super.key, this.color})
+    : prominent = false,
+      _detail = true;
+  final bool _detail;
   final String text;
   final bool prominent;
   final Color? color;
@@ -119,11 +119,13 @@ class LedgerAmount extends StatelessWidget {
     final typography = Theme.of(context).textTheme;
     final style = prominent
         ? typography.headlineMedium
+        : _detail
+        ? typography.bodyMedium
         : typography.titleMedium;
     return Text(
       text,
       style: style?.copyWith(
-        fontWeight: FontWeight.w700,
+        fontWeight: _detail ? FontWeight.w500 : FontWeight.w700,
         fontFeatures: const [FontFeature.tabularFigures()],
         color: color,
       ),

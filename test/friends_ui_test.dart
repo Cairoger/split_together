@@ -75,7 +75,7 @@ void main() {
     expect(c.data.quickMeals, isEmpty);
 
     await back();
-    await tap(t, find.text('首頁'));
+    await tap(t, find.text('聚餐'));
     await tap(t, find.text('開始聚餐分帳'));
     Finder attendee(String id) => find.byKey(ValueKey('meal-attendee-$id'));
     expect(t.widget<FilterChip>(attendee(lin.id)).selected, isFalse);
@@ -123,7 +123,7 @@ void main() {
     expect(find.byKey(ValueKey(lin.id)), findsNothing);
     await back();
     expect(find.text('1 位朋友'), findsOneWidget);
-    await tap(t, find.text('首頁'));
+    await tap(t, find.text('聚餐'));
     await tap(t, find.byKey(ValueKey('meal-history-${meal.id}')));
     expect(find.text(r'你要轉給小林 NT$300'), findsOneWidget);
     final saved = (await repo.load()).quickMeals.single;

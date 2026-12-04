@@ -36,13 +36,13 @@ void main() {
     expect(find.textContaining('1.0.0'), findsNothing);
     expect(find.textContaining('1.1.0'), findsNothing);
 
-    await tester.tap(find.text('首頁'));
+    await tester.tap(find.text('聚餐'));
     await tester.pumpAndSettle();
     available = true;
     await openAbout(tester);
     expect(find.text('SplitTogether · 版本 1.1.0（組建 2）'), findsOneWidget);
 
-    await tester.tap(find.text('首頁'));
+    await tester.tap(find.text('聚餐'));
     await tester.pumpAndSettle();
     PackageInfo.setMockInitialValues(
       appName: 'SplitTogether',

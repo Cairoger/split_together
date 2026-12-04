@@ -18,6 +18,22 @@ void main() {
     expect(lightTheme.colorScheme.primary, const Color(0xFF145A42));
     for (final theme in [lightTheme, darkTheme]) {
       final c = theme.colorScheme;
+      final fields = theme.inputDecorationTheme;
+      expect(fields.focusedBorder!.borderSide.width, greaterThanOrEqualTo(2));
+      expect(fields.focusedErrorBorder!.borderSide.color, c.error);
+      expect(
+        fields.focusedErrorBorder!.borderSide.width,
+        greaterThan(fields.errorBorder!.borderSide.width),
+      );
+      for (final style in [
+        theme.filledButtonTheme.style!,
+        theme.outlinedButtonTheme.style!,
+        theme.textButtonTheme.style!,
+      ]) {
+        final focus = style.side!.resolve({WidgetState.focused})!;
+        expect(focus.width, greaterThanOrEqualTo(2));
+        expect(contrast(focus.color, c.surface), greaterThanOrEqualTo(3));
+      }
       for (final (a, b) in [
         (c.onPrimary, c.primary),
         (c.onPrimaryContainer, c.primaryContainer),

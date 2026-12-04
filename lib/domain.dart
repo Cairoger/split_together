@@ -179,19 +179,22 @@ class AppData {
   List<SavedFriend> get activeFriends =>
       friends.where((friend) => !friend.isArchived).toList();
 
-  ({List<QuickMeal> meals, int monthTotal}) personalExpenses(DateTime asOf) {
+  ({List<QuickMeal> meals, int monthTotal}) personalExpenses(
+    DateTime asOf, {
+    bool monthOnly = false,
+  }) {
     final local = asOf.toLocal();
     final start = DateTime(local.year, local.month);
     final end = DateTime(local.year, local.month + 1);
     // 聚餐已依原始日期由新到舊載入，記帳與取消都不改變順序。
-    final meals = quickMeals
-        .where((meal) => meal.recordedAsPersonalExpense)
-        .toList();
+    final meals = <QuickMeal>[];
     var monthTotal = 0;
-    for (final meal in meals) {
-      if (!meal.createdAt.isBefore(start) && meal.createdAt.isBefore(end)) {
-        monthTotal += meal.selfShare;
-      }
+    for (final meal in quickMeals) {
+      if (!meal.recordedAsPersonalExpense) continue;
+      final inMonth =
+          !meal.createdAt.isBefore(start) && meal.createdAt.isBefore(end);
+      if (inMonth) monthTotal += meal.selfShare;
+      if (inMonth || !monthOnly) meals.add(meal);
     }
     return (meals: meals, monthTotal: monthTotal);
   }
@@ -244,6 +247,20 @@ String shortDate(DateTime date) {
 abstract final class Money {
   static const maxMinor = 9999999999;
   static final _decimal = RegExp(r'^([0-9]+)(?:\.([0-9]{1,2}))?$');
+
+  // 驗證整筆輸入後才移除千分位，避免把錯誤逗號、多筆金額或文字拼成另一個數字。
+  static final _twd = RegExp(
+    r'^(?:NT\$[ \t]*)?((?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?)$',
+    caseSensitive: false,
+  );
+
+  static int parseTwd(String value, {bool allowZero = false}) {
+    final match = _twd.firstMatch(value.trim());
+    if (match == null) {
+      throw const FormatException(r'請輸入一筆台幣金額，例如 2,196 或 NT$2,196.50。');
+    }
+    return parse(match[1]!.replaceAll(',', ''), allowZero: allowZero);
+  }
 
   static int parse(String value, {bool allowZero = false}) {
     final match = _decimal.firstMatch(value.trim());

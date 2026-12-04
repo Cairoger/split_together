@@ -386,6 +386,11 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
               values: values,
               exactDrafts: _exactAmounts,
               onValueChanged: _changeValue,
+              onResetPortions: () => setState(() {
+                for (final id in _selected) {
+                  _portions[id] = 1;
+                }
+              }),
               onExactChanged: (id, value) =>
                   setState(() => _exactAmounts[id] = value),
               onSplitRemainder: _splitRemainder,

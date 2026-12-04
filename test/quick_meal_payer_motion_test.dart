@@ -16,20 +16,24 @@ EditableText _editable(WidgetTester tester, String id) =>
 bool _canSave(WidgetTester tester) =>
     tester.widget<FilledButton>(_key('meal-save')).onPressed != null;
 
-Future<({String lin, String chen})> _openMeal(WidgetTester tester) async {
+Future<({String lin, String chen})> _openMeal(
+  WidgetTester tester, {
+  bool four = false,
+}) async {
   tester.view.devicePixelRatio = 1;
-  tester.view.physicalSize = const Size(480, 1600);
+  tester.view.physicalSize = Size(480, four ? 2600 : 1600);
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   final repo = MemorySplitRepository();
   final lin = await repo.createFriend('小林');
   final chen = await repo.createFriend('小陳');
+  final fourth = four ? await repo.createFriend('小安') : null;
   await tester.pumpWidget(SplitTogetherApp(repository: repo));
   await tester.pumpAndSettle();
   await tester.tap(find.text('開始聚餐分帳'));
   await tester.pumpAndSettle();
   await tester.enterText(_key('meal-amount'), '2196');
-  for (final id in [quickMealSelfId, lin, chen]) {
+  for (final id in [quickMealSelfId, lin, chen, ?fourth]) {
     await tester.tap(_key('meal-attendee-$id'));
     await tester.pumpAndSettle();
   }
@@ -83,6 +87,8 @@ void main() {
       expect(_visibleHeight(tester, id), greaterThan(0));
       expect(_visibleHeight(tester, id), lessThan(expanded[id]!));
       expect(_amount(id).hitTestable(), findsNothing);
+      expect(_editable(tester, id).focusNode.canRequestFocus, isFalse);
+      expect(find.bySemanticsLabel(RegExp('交給店家多少')), findsNothing);
     }
     await tester.pump(const Duration(milliseconds: 90));
     for (final id in payers) {
@@ -146,31 +152,109 @@ void main() {
     expect(_canSave(tester), isFalse);
   });
 
-  testWidgets('減少動態效果開啟時，付款欄直接切換至最終高度', (tester) async {
-    tester.platformDispatcher.accessibilityFeaturesTestValue =
-        const FakeAccessibilityFeatures(disableAnimations: true);
-    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
-    final people = await _openMeal(tester);
-    final payers = [quickMealSelfId, people.lin];
+  testWidgets('找零淡出時立即退出觸控、焦點和報讀', (tester) async {
+    const self = quickMealSelfId;
+    final people = await _openMeal(tester, four: true);
     await _addPayer(tester, people.lin);
-    final heights = {
-      for (final id in payers) id: tester.getSize(_amount(id)).height,
-    };
-    for (final id in payers) {
-      expect(_amount(id).hitTestable(), findsOneWidget);
-      expect(
-        find.ancestor(of: _amount(id), matching: find.byType(SizeTransition)),
-        findsNothing,
-      );
-    }
-    await tester.pump(const Duration(milliseconds: 180));
-    for (final id in payers) {
-      expect(tester.getSize(_amount(id)).height, heights[id]);
-    }
-    await tester.tap(_payer(people.lin));
+    await tester.pumpAndSettle();
+    await tester.enterText(_amount(self), '600');
+    await tester.enterText(_amount(people.lin), '1600');
+    await tester.pumpAndSettle();
+    final receiver = _key('meal-change-${people.chen}');
+    await tester.tap(receiver);
+    await tester.pumpAndSettle();
+    await tester.tap(_key('meal-change-$self'));
+    await tester.pumpAndSettle();
+    final input = find.descendant(
+      of: _key('meal-change-amount-${people.chen}'),
+      matching: find.byType(EditableText),
+    );
+    final heading = find.bySemanticsLabel(RegExp('誰拿了找零'));
+    expect(heading, findsOneWidget);
+    expect(
+      tester.widget<EditableText>(input).focusNode.canRequestFocus,
+      isTrue,
+    );
+    // 暫時清空付款欄會保留找零草稿，能檢查離場中的輸入欄是否仍可取得焦點。
+    await tester.enterText(_amount(people.lin), '');
     await tester.pump();
-    expect(_amount(quickMealSelfId), findsNothing);
-    expect(_amount(people.lin), findsNothing);
-    expect(_canSave(tester), isTrue);
+    expect(find.text('誰拿了找零？'), findsOneWidget);
+    expect(receiver.hitTestable(), findsNothing);
+    expect(heading, findsNothing);
+    expect(
+      tester.widget<EditableText>(input).focusNode.canRequestFocus,
+      isFalse,
+    );
+    expect(_canSave(tester), isFalse);
+    await tester.pumpAndSettle();
+    expect(receiver, findsNothing);
   });
+
+  for (final reduceMotion in [false, true]) {
+    final flag = reduceMotion ? 'reduceMotion' : 'disableAnimations';
+    testWidgets('$flag 單獨啟用時付款欄與找零立即切換，第三人拿找零仍正確結算', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          FakeAccessibilityFeatures(
+            disableAnimations: !reduceMotion,
+            reduceMotion: reduceMotion,
+          );
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final people = await _openMeal(tester, four: true);
+      const self = quickMealSelfId;
+      final payers = [self, people.lin];
+      await _addPayer(tester, people.lin);
+      final context = tester.element(_amount(self));
+      expect(MediaQuery.disableAnimationsOf(context), !reduceMotion);
+      expect(MediaQuery.reduceMotionOf(context), reduceMotion);
+      final heights = {
+        for (final id in payers) id: tester.getSize(_amount(id)).height,
+      };
+      for (final id in payers) {
+        expect(_amount(id).hitTestable(), findsOneWidget);
+        expect(
+          find.ancestor(of: _amount(id), matching: find.byType(SizeTransition)),
+          findsNothing,
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 180));
+      for (final id in payers) {
+        expect(tester.getSize(_amount(id)).height, heights[id]);
+      }
+      await tester.tap(_payer(people.lin));
+      await tester.pump();
+      expect(_amount(self), findsNothing);
+      expect(_amount(people.lin), findsNothing);
+      expect(_canSave(tester), isTrue);
+      await _addPayer(tester, people.lin);
+      await tester.enterText(_amount(self), '600');
+      await tester.enterText(_amount(people.lin), '1600');
+      await tester.pump();
+      final receiver = _key('meal-change-${people.chen}');
+      expect(receiver.hitTestable(), findsOneWidget);
+      for (final target in [find.text(r'找零 NT$4'), find.text('誰拿了找零？')]) {
+        expect(target, findsOneWidget);
+        final fades = find.ancestor(
+          of: target,
+          matching: find.byType(FadeTransition),
+        );
+        for (final fade in tester.widgetList<FadeTransition>(fades)) {
+          expect(fade.opacity.value, 1);
+        }
+      }
+      await tester.enterText(_amount(people.lin), '1596');
+      await tester.pump();
+      expect(receiver, findsNothing);
+      await tester.enterText(_amount(people.lin), '1600');
+      await tester.pump();
+      await tester.tap(receiver);
+      await tester.pump();
+      expect(_canSave(tester), isTrue);
+      await tester.tap(_key('meal-save'));
+      await tester.pumpAndSettle();
+      expect(find.text(r'這餐你應收 NT$51'), findsOneWidget);
+      expect(find.text(r'你的餐費 NT$549'), findsOneWidget);
+    });
+  }
 }

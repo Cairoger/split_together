@@ -349,6 +349,115 @@ void main() {
     expect(find.byType(CheckboxListTile), findsNothing);
   });
 
+  testWidgets('完整紀錄依歷史姓名、臨時名字、整桌金額及本地日期篩選，返回保留位置', (tester) async {
+    final repo = MemorySplitRepository();
+    final friend = await repo.createFriend('阿明');
+    final now = DateTime.now();
+    Future<void> add(String id, DateTime date, int amount) =>
+        repo.saveQuickMeal(
+          QuickMeal(
+            id: id,
+            createdAt: date.toUtc(),
+            total: amount,
+            payerId: quickMealSelfId,
+            people: {
+              quickMealSelfId: '我',
+              friend: '阿明',
+              quickMealGuestId(id, 1): '臨時小林',
+            },
+          ),
+        );
+    await add('lastMonth', DateTime(now.year, now.month, 0), 71000);
+    await add('day7', DateTime(now.year, now.month, now.day - 6), 81000);
+    await add(
+      'day8',
+      DateTime(now.year, now.month, now.day - 7, 23, 59),
+      82000,
+    );
+    for (var i = 0; i < 18; i++) {
+      await add('recent$i', now.subtract(Duration(microseconds: i)), 219600);
+    }
+    await repo.renameFriend(friend, '新名字');
+    await _launch(tester, repo, openForm: false);
+    expect(find.text('搜尋朋友或金額'), findsNothing);
+    await _tap(tester, find.text('全部聚餐紀錄'));
+    final field = find.byType(TextField);
+    Future<void> search(String query) async {
+      await _show(tester, field);
+      await tester.enterText(field, query);
+      await tester.pumpAndSettle();
+    }
+
+    final first = _key('meal-history-recent0');
+    for (final q in ['2,196', '2196', '阿明', '臨時小林']) {
+      await search(q);
+      expect(first, findsOneWidget);
+    }
+    await search('新名字');
+    expect(find.text('找不到符合的聚餐'), findsOneWidget);
+    await _tap(tester, find.text('清除篩選'));
+    await _tap(tester, find.text('最近 7 天'));
+    await search('810');
+    expect(_key('meal-history-day7'), findsOneWidget);
+    await search('820');
+    expect(find.text('清除篩選'), findsOneWidget);
+    await _tap(tester, find.text('本月'));
+    await search('710');
+    expect(find.text('清除篩選'), findsOneWidget);
+    await search('2,196');
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    final target = _key('meal-history-recent12');
+    await _show(tester, target);
+    final position = Scrollable.of(tester.element(target)).position;
+    final before = position.pixels;
+    expect(before, greaterThan(0));
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(position.pixels, closeTo(before, 1));
+    expect(target.hitTestable(), findsOneWidget);
+    position.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, '2,196');
+    expect(
+      tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '本月')).selected,
+      isTrue,
+    );
+  });
+
+  testWidgets('付款教學返回同一份草稿，不儲存或完成首頁教學', (tester) async {
+    final repo = MemorySplitRepository();
+    final friend = await repo.createFriend('小林');
+    await _launch(tester, repo, size: const Size(320, 540), scale: 1.6);
+    await _amount(tester, '2,196');
+    for (final id in [quickMealSelfId, friend]) {
+      await _tap(tester, _attendee(id));
+    }
+    await _tap(tester, _payer(friend));
+    await _tap(tester, find.text('多人付與找零怎麼填？'));
+    expect(find.textContaining(r'找零 NT$4'), findsOneWidget);
+    expect(find.textContaining('小安沒有先付'), findsOneWidget);
+    await _tap(tester, find.text('回到這餐'));
+    await _show(tester, _payer(friend));
+    expect(tester.widget<CheckboxListTile>(_payer(friend)).value, isTrue);
+    await _show(tester, _key('meal-amount'));
+    expect(
+      tester.widget<TextField>(_key('meal-amount')).controller!.text,
+      '2,196',
+    );
+    final data = await repo.load();
+    expect(data.quickMeals, isEmpty);
+    expect(data.friends, hasLength(1));
+    expect(data.hasSeenExampleResult, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('首頁顯示最近三餐，完整紀錄可回看更早的餐次，常用朋友依最近出席排序', (tester) async {
     final repo = MemorySplitRepository();
     final first = await repo.createFriend('阿安');
@@ -1184,9 +1293,16 @@ void main() {
     await _tap(tester, _attendee(friend));
     await _tap(tester, _payer(friend));
     await _amount(tester, '701.25');
+    await _tap(tester, find.text('新增付款人'));
+    await _tap(tester, _payer(quickMealSelfId));
+    await _cashAmount(tester, 'payer', friend, '600');
+    await _cashAmount(tester, 'payer', quickMealSelfId, '105.25');
+    await _tap(tester, _key('meal-change-$friend'));
     final save = _key('meal-save');
     await _tap(tester, save);
-    expect(find.textContaining('再試一次'), findsOneWidget);
+    expect(find.text('再試一次'), findsOneWidget);
+    expect(find.textContaining('這餐尚未儲存，輸入已保留'), findsOneWidget);
+    expect(find.textContaining('空間'), findsNothing);
     expect(find.text('聚餐分帳結果'), findsNothing);
     expect(find.text('已儲存'), findsNothing);
     expect((await repo.load()).quickMeals, isEmpty);
@@ -1195,8 +1311,10 @@ void main() {
       tester.widget<TextField>(_key('meal-amount')).controller!.text,
       '701.25',
     );
+    await _show(tester, _payer(friend));
     expect(tester.widget<CheckboxListTile>(_payer(friend)).value, isTrue);
     for (final id in [quickMealSelfId, friend]) {
+      await _show(tester, _attendee(id));
       expect(tester.widget<FilterChip>(_attendee(id)).selected, isTrue);
     }
     await _show(tester, save);
@@ -1210,7 +1328,10 @@ void main() {
     expect(repo.attempts.toSet(), hasLength(1));
     repo.resume.complete();
     await tester.pumpAndSettle();
-    expect((await repo.load()).quickMeals.single.total, 70125);
+    final saved = (await repo.load()).quickMeals.single;
+    expect(saved.total, 70125);
+    expect(saved.payments, {friend: 60000, quickMealSelfId: 10525});
+    expect(saved.changeReceived, {friend: 400});
     expect(find.text('聚餐分帳結果'), findsOneWidget);
     expect(find.text('已儲存'), findsOneWidget);
   });

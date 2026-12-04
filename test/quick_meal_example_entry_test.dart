@@ -120,7 +120,7 @@ void main() {
       await back(t);
       expect(find.text(replayTitle), findsOneWidget);
       expect(find.text('查看兩人平分的範例'), findsOneWidget);
-      await tapLabel(t, '首頁');
+      await tapLabel(t, '聚餐');
       expectHomeWithoutExample(t);
     }
     final data = await repo.load();

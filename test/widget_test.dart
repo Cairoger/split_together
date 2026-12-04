@@ -63,6 +63,54 @@ Future<void> _back(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('四個分頁預設聚餐，空帳本也有完整紀錄，切頁保留群組篩選和捲動', (tester) async {
+    final repo = MemorySplitRepository();
+    for (var i = 0; i < 12; i++) {
+      final id = await repo.createGroup('舊群組 $i', '其他', []);
+      await repo.setArchived(id, true);
+    }
+    await _launch(tester, repo, size: const Size(320, 540), scale: 1.6);
+    final nav = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect(nav.selectedIndex, 0);
+    expect(nav.destinations.cast<NavigationDestination>().map((d) => d.label), [
+      '聚餐',
+      '群組',
+      '我的支出',
+      '設定',
+    ]);
+    expect(find.text('開始聚餐分帳'), findsOneWidget);
+    expect(find.text('新增消費'), findsNothing);
+    expect(find.text('搜尋朋友或金額'), findsNothing);
+    await _tapText(tester, '全部聚餐紀錄');
+    await _back(tester);
+    await _tapText(tester, '群組');
+    await _tapText(tester, '已封存');
+    await _reveal(tester, find.text('舊群組 5'));
+    final scrollable = find
+        .descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    double offset() =>
+        tester.state<ScrollableState>(scrollable).position.pixels;
+    final before = offset();
+    expect(before, greaterThan(0));
+    await _tapText(tester, '設定');
+    await _tapText(tester, '聚餐');
+    await _tapText(tester, '群組');
+    expect(offset(), closeTo(before, 1));
+    expect(find.text('舊群組 5'), findsOneWidget);
+    await _reveal(tester, find.text('已封存'));
+    expect(
+      tester
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '已封存'))
+          .selected,
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   Future<void> addCategory(
     MemorySplitRepository repo,
     Ledger group,
@@ -123,7 +171,8 @@ void main() {
     }
 
     await _launch(tester, repo);
-    await _tapText(tester, '統計');
+    await _tapText(tester, '群組');
+    await _tapText(tester, '跨群組統計');
     await _tapText(tester, '週末郊遊');
     checkBars();
     await tester.pumpWidget(const SizedBox.shrink());
@@ -157,11 +206,12 @@ void main() {
     expect((await repo.load()).personalExpenses(now).monthTotal, 54900);
 
     await _launch(tester, repo);
-    await _tapText(tester, '統計');
+    await _tapText(tester, '群組');
+    await _tapText(tester, '跨群組統計');
     expect(find.text(r'群組總消費 · NT$1,000'), findsOneWidget);
     await _tapText(tester, '週末郊遊');
     checkBars();
-    await _tapText(tester, '首頁');
+    await _back(tester);
     await _tapText(tester, '週末郊遊');
     await _reveal(tester, find.text('分類統計'));
     checkBars();
@@ -176,7 +226,8 @@ void main() {
     await addCategory(repo, group, name, Money.maxMinor);
     await repo.createGroup('空群組', '其他', ['小安']);
     await _launch(tester, repo, size: const Size(320, 540), scale: 1.6);
-    await _tapText(tester, '統計');
+    await _tapText(tester, '群組');
+    await _tapText(tester, '跨群組統計');
     await _tapText(tester, '空群組');
     expect(find.text('尚無消費紀錄'), findsOneWidget);
     await _tapText(tester, '旅費');
@@ -199,6 +250,7 @@ void main() {
     final repo = MemorySplitRepository();
     await _launch(tester, repo);
     expect(find.text('開始聚餐分帳'), findsOneWidget);
+    await _tapText(tester, '群組');
     await _tapText(tester, '建立群組');
     await _tapText(tester, '儲存群組');
     expect(find.text('請輸入群組名稱'), findsOneWidget);
@@ -221,7 +273,6 @@ void main() {
     expect((await repo.load()).groups.single.archived, isTrue);
     expect(find.text('新增消費'), findsNothing);
     await _back(tester);
-    await _tapText(tester, '群組');
     expect(find.text('還沒有群組'), findsOneWidget);
     await _tapText(tester, '已封存');
     await _tapText(tester, '台南小旅行');
@@ -241,6 +292,7 @@ void main() {
       final repo = MemorySplitRepository();
       await repo.createGroup('週末聚餐', '聚餐', ['小安']);
       await _launch(tester, repo);
+      await _tapText(tester, '群組');
       await _tapText(tester, '新增消費');
       await _enter(tester, '項目名稱', '晚餐');
       await _enter(tester, '消費金額', '120.005');
@@ -339,7 +391,8 @@ void main() {
       );
 
       await _launch(tester, repo);
-      await _tapText(tester, '統計');
+      await _tapText(tester, '群組');
+      await _tapText(tester, '跨群組統計');
       expect(find.text('各群組消費'), findsOneWidget);
       expect(find.text(r'群組總消費 · NT$230'), findsOneWidget);
       await _tapText(tester, '郊遊');
@@ -351,7 +404,7 @@ void main() {
         );
       }
 
-      await _tapText(tester, '首頁');
+      await _back(tester);
       await _tapText(tester, '郊遊');
       await _tapText(tester, '智慧結算');
       final messenger = tester.binding.defaultBinaryMessenger;
@@ -376,6 +429,7 @@ void main() {
     final repo = _FailOnceRepository();
     await repo.createGroup('室友', '生活', ['小安']);
     await _launch(tester, repo);
+    await _tapText(tester, '群組');
     await _tapText(tester, '新增消費');
     await _enter(tester, '項目名稱', '晚餐');
     await _enter(tester, '消費金額', '83.25');
@@ -393,6 +447,7 @@ void main() {
   ) async {
     final repo = MemorySplitRepository();
     await _launch(tester, repo, size: const Size(320, 640), scale: 1.6);
+    await _tapText(tester, '群組');
     await _tapText(tester, '建立群組');
     await _enter(tester, '群組名稱', '旅伴');
     await _tapText(tester, '儲存群組');

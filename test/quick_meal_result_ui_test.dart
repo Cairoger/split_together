@@ -84,6 +84,50 @@ void main() {
     expect(find.widgetWithText(FilledButton, '分享分帳清單'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('窄螢幕已儲存結果保留編輯與唯一主操作，餐費排在收款資料之前', (tester) async {
+    tester.view.physicalSize = const Size(320, 540);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final repo = MemorySplitRepository();
+    final id = await repo.createFriend('小林');
+    final dinner = meal(id, {self: '我', id: '小林'}, 60000);
+    await repo.saveQuickMeal(dinner);
+    await showPage(
+      tester,
+      repo,
+      QuickMealResultScreen(meal: dinner),
+      theme: darkTheme,
+    );
+    final edit = find.byTooltip('編輯這餐');
+    expect(tester.getSize(edit).height, greaterThanOrEqualTo(48));
+    expect(find.byType(FilledButton), findsOneWidget);
+    final summary = find.text(r'你要轉出 NT$300');
+    final share = find.text(r'你的餐費 NT$300');
+    final scroll = find
+        .descendant(
+          of: find.byType(ListView).first,
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    expect(summary.hitTestable(), findsOneWidget);
+    final heading = tester.widget<Text>(summary).style!;
+    await tester.scrollUntilVisible(share, 120, scrollable: scroll);
+    final cost = tester.widget<Text>(share).style!;
+    expect(cost.fontSize, lessThan(heading.fontSize!));
+    expect(cost.fontFeatures, heading.fontFeatures);
+    await tester.pumpAndSettle();
+    final position = tester.state<ScrollableState>(scroll).position;
+    final costTop = position.pixels + tester.getTopLeft(share).dy;
+    final transfer = find.text('轉帳資訊');
+    await tester.scrollUntilVisible(transfer, 120, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(costTop, lessThan(position.pixels + tester.getTopLeft(transfer).dy));
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('小螢幕深色大字先讀到本人應付金額，再讀到完整的長姓名', (tester) async {
     tester.view.physicalSize = const Size(320, 540);
     tester.view.devicePixelRatio = 1;
@@ -268,6 +312,11 @@ void main() {
     for (final account in [accountA, accountB]) {
       expect(shareTexts.single, isNot(contains(account)));
     }
+    await tester.scrollUntilVisible(
+      find.text(r'你的餐費 NT$549'),
+      -150,
+      scrollable: scroll,
+    );
     expect(find.text(r'你的餐費 NT$549'), findsOneWidget);
     await tapDown(find.text('記入我的支出'));
     expect(
