@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../domain.dart';
+import '../meal_calculation.dart';
 import '../meal_share.dart';
 import '../state.dart';
 import '../ui.dart';
@@ -483,7 +484,10 @@ class MealBreakdown extends StatelessWidget {
       for (final person in meal.people.entries)
         _AmountLine(
           key: ValueKey('meal-share-${person.key}'),
-          label: person.value,
+          label: insidePreview
+              ? person.value
+              : _participantName(meal, person.key),
+          equation: insidePreview ? null : _balanceEquation(meal, person.key),
           amountLabel: insidePreview ? null : '應分攤',
           amount: meal.shares[person.key]!,
           detail: [
@@ -518,17 +522,7 @@ class MealBreakdown extends StatelessWidget {
             title: const Text('為什麼這樣轉？'),
             subtitle: const Text('實付與找零明細'),
             expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ...shares,
-              const Padding(
-                padding: EdgeInsets.all(12),
-                child: Text(
-                  '每人交給店家的錢扣掉拿到的找零，就是實際墊付的金額。'
-                  '比自己應分攤的多就應收，少就應付。'
-                  '全桌清單把應付的錢分給應收的人，同一人可能要分幾筆轉帳。',
-                ),
-              ),
-            ],
+            children: [_MealExplanation(meal, shares)],
           ),
         ],
       ],
@@ -549,6 +543,167 @@ class MealBreakdown extends StatelessWidget {
   }
 }
 
+// 依目前這一餐推導，編輯後不沿用上一次的說明。
+class _MealExplanation extends StatelessWidget {
+  const _MealExplanation(this.meal, this.rows);
+
+  final QuickMeal meal;
+  final List<Widget> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final calculation = MealCalculation(meal);
+    final count = meal.people.length;
+    final byShare = <int, List<String>>{};
+    final names = <String, String>{};
+    for (final id in meal.people.keys) {
+      final name = _participantName(meal, id);
+      names[id] = name;
+      (byShare[meal.shares[id]!] ??= []).add(name);
+    }
+    final exact = byShare.length == 1;
+    final steps = calculation.steps;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SectionTitle('1　這餐怎麼分？'),
+          LedgerAmount(
+            '${Money.format(meal.total)} ÷ $count 人'
+            '${exact ? ' ＝ 每人 ${Money.format(byShare.keys.single)}' : ''}',
+          ),
+          if (!exact) const Text('平分到小數第二位仍有尾差，部分人會多分攤 NT\$0.01。以下沿用這餐儲存的份額。'),
+          for (final group in byShare.entries)
+            LedgerAmount.detail(
+              '${group.value.join('、')}　${group.value.length > 1 ? '各 ' : ''}${Money.format(group.key)}',
+            ),
+          const SectionTitle('2　誰多付、誰少付？'),
+          const Text('交給店家的錢扣掉拿到的找零，就是實際墊付。多付的要收回，少付的要補上。'),
+          ...rows,
+          if (steps.isNotEmpty) ...[
+            const SectionTitle('3　為什麼轉給這個人？'),
+            const Text('每次先配對剩餘應付最多和應收最多的人。以兩人中較小的金額為準，剩下的再接著算。'),
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text('以下為轉帳計算示意，不代表已完成實際付款。實際轉帳順序不必與示意順序相同。'),
+            ),
+            for (final (index, step) in steps.indexed)
+              _TransferStep(index + 1, step, names),
+          ],
+          if (steps.isNotEmpty &&
+              calculation.people.values.every((p) => p.remaining == 0))
+            const Text('照建議轉完後，每個人的應收、應付都會歸零。'),
+          const SectionTitle('最後驗算'),
+          Text(
+            steps.isEmpty
+                ? '所有人都已付足自己的餐費，不需要轉帳。'
+                : '假設照清單轉完，實際墊付加上轉出的錢，再扣掉收到的錢，就是最後負擔。',
+          ),
+          for (final entry in calculation.people.entries)
+            _burden(names[entry.key]!, entry.key, entry.value),
+        ],
+      ),
+    );
+  }
+
+  Widget _burden(String name, String id, MealPersonCalculation person) {
+    final net = meal.netPaidBy(id);
+    final terms = [
+      net < 0 ? '（${Money.format(net)}）' : Money.format(net),
+      for (final amount in person.sent) '＋ ${Money.format(amount)}',
+      for (final amount in person.received) '− ${Money.format(amount)}',
+    ];
+    final matches = person.remaining == 0 && person.burden == meal.shares[id];
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(matches ? '$name　與分攤相符' : '$name　請核對分攤與轉帳金額'),
+          LedgerAmount.detail(
+            terms.length == 1
+                ? '最後負擔 ${Money.format(person.burden)}'
+                : '${terms.join(' ')} ＝ ${Money.format(person.burden)}',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _participantName(QuickMeal meal, String id) =>
+    id == quickMealSelfId ? '${meal.people[id]}（你）' : meal.people[id]!;
+
+String _balanceEquation(QuickMeal meal, String id) {
+  final paid = meal.payments[id] ?? 0;
+  final change = meal.changeReceived[id] ?? 0;
+  final net = meal.netPaidBy(id);
+  final share = meal.shares[id]!;
+  final balance = meal.balances[id]!;
+  final money = Money.format;
+  final lines = <String>[
+    if (change > 0) '實際墊付　${money(paid)} − ${money(change)} ＝ ${money(net)}',
+    if (balance > 0)
+      '多付要收回　${money(net)} − ${money(share)} ＝ ${money(balance)}'
+    else if (balance < 0)
+      '少付要補上　${money(share)} ${net < 0 ? '＋' : '−'} ${money(net.abs())} ＝ ${money(-balance)}'
+    else
+      '${money(net)} ＝ ${money(share)}，已付足自己的餐費，不需要轉帳。',
+  ];
+  return lines.join('\n');
+}
+
+class _TransferStep extends StatelessWidget {
+  const _TransferStep(this.number, this.step, this.names);
+  final int number;
+  final MealTransferStep step;
+  final Map<String, String> names;
+
+  @override
+  Widget build(BuildContext context) {
+    final from = names[step.transfer.fromId]!;
+    final to = names[step.transfer.toId]!;
+    final money = Money.format;
+    return Card.outlined(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '第 $number 筆　$from → $to',
+              style: Theme.of(context).textTheme.titleMedium,
+              semanticsLabel: '第 $number 筆，$from 轉給 $to',
+            ),
+            const SizedBox(height: 6),
+            LedgerAmount.detail(
+              '轉帳前，$from 要付 ${money(step.dueBefore)}，$to 要收 ${money(step.receivableBefore)}。',
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: LedgerAmount('建議轉 ${money(step.transfer.amount)}'),
+            ),
+            Text(
+              step.dueAfter == 0 && step.receivableAfter == 0
+                  ? '兩邊金額剛好相同，這一筆就能讓雙方結清。'
+                  : step.dueAfter == 0
+                  ? '這是 $from 剩下的全部應付金額。'
+                  : '這是 $to 剩下的全部應收金額。',
+            ),
+            const SizedBox(height: 6),
+            const Text('假設轉完這筆'),
+            LedgerAmount.detail(
+              '$from還要付 ${money(step.dueAfter)}，$to還要收 ${money(step.receivableAfter)}。',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _AmountLine extends StatelessWidget {
   const _AmountLine({
     super.key,
@@ -557,10 +712,11 @@ class _AmountLine extends StatelessWidget {
     this.detail,
     this.spokenLabel,
     this.amountLabel,
+    this.equation,
   });
   final String label;
   final int amount;
-  final String? detail, spokenLabel, amountLabel;
+  final String? detail, spokenLabel, amountLabel, equation;
 
   @override
   Widget build(BuildContext context) => MergeSemantics(
@@ -590,6 +746,7 @@ class _AmountLine extends StatelessWidget {
                   ),
               ],
             ),
+            if (equation != null) LedgerAmount.detail(equation!),
             if (detail != null && detail!.isNotEmpty)
               LedgerAmount.detail(
                 detail!,
