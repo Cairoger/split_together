@@ -6,6 +6,7 @@ import '../meal_share.dart';
 import '../state.dart';
 import '../ui.dart';
 import 'bank_screen.dart' show BankOpenActions, RecipientTransferActions;
+import 'quick_meal_delete.dart';
 import 'quick_meal_screen.dart' show QuickMealScreen;
 
 enum _ListAction { copy, share }
@@ -123,6 +124,26 @@ class QuickMealResultScreen extends StatelessWidget {
             TextButton(
               onPressed: () => _edit(context, savedMeal),
               child: const Text('編輯這餐'),
+            ),
+          if (savedMeal != null)
+            PopupMenuButton<String>(
+              tooltip: '更多操作',
+              icon: const Icon(Icons.more_horiz),
+              onSelected: (_) async {
+                final deleted = await confirmMealDeletion(context, savedMeal);
+                if (deleted && context.mounted) Navigator.pop(context);
+              },
+              itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: 'delete',
+                  child: Text(
+                    '刪除這餐',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              ],
             ),
         ],
       ),
@@ -368,7 +389,9 @@ class _PersonalSummary extends StatelessWidget {
                   ),
               ],
             ],
-            if (outgoing.isEmpty && incoming.isEmpty) ...[
+            if (!meal.people.containsKey(quickMealSelfId))
+              heading('你未參與這餐', first: true)
+            else if (outgoing.isEmpty && incoming.isEmpty) ...[
               heading('這餐你不用轉帳', first: true),
               Text('應轉金額 ${Money.format(0)}'),
             ],
@@ -461,6 +484,7 @@ class MealBreakdown extends StatelessWidget {
         _AmountLine(
           key: ValueKey('meal-share-${person.key}'),
           label: person.value,
+          amountLabel: insidePreview ? null : '應分攤',
           amount: meal.shares[person.key]!,
           detail: [
             if (meal.shares[person.key]! > baseShare)
@@ -491,9 +515,20 @@ class MealBreakdown extends StatelessWidget {
           const SizedBox(height: 12),
           ExpansionTile(
             key: const PageStorageKey<String>('meal-share-details'),
-            title: const Text('實付與找零明細'),
-            subtitle: const Text('查看每人分攤、交付、找零與實墊金額'),
-            children: shares,
+            title: const Text('為什麼這樣轉？'),
+            subtitle: const Text('實付與找零明細'),
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ...shares,
+              const Padding(
+                padding: EdgeInsets.all(12),
+                child: Text(
+                  '每人交給店家的錢扣掉拿到的找零，就是實際墊付的金額。'
+                  '比自己應分攤的多就應收，少就應付。'
+                  '全桌清單把應付的錢分給應收的人，同一人可能要分幾筆轉帳。',
+                ),
+              ),
+            ],
           ),
         ],
       ],
@@ -504,8 +539,11 @@ class MealBreakdown extends StatelessWidget {
     final paid = meal.payments[id] ?? 0;
     final change = meal.changeReceived[id] ?? 0;
     final position = balance == 0
-        ? '已結清'
+        ? '不用轉帳'
         : '${balance > 0 ? '應收' : '應付'} ${Money.format(balance.abs())}';
+    if (!insidePreview && meal.changeReceived.isEmpty) {
+      return '已付 ${Money.format(paid)} · $position';
+    }
     return '交付 ${Money.format(paid)} · 找零 ${Money.format(change)}\n'
         '實墊 ${Money.format(meal.netPaidBy(id))} · $position';
   }
@@ -518,10 +556,11 @@ class _AmountLine extends StatelessWidget {
     required this.amount,
     this.detail,
     this.spokenLabel,
+    this.amountLabel,
   });
   final String label;
   final int amount;
-  final String? detail, spokenLabel;
+  final String? detail, spokenLabel, amountLabel;
 
   @override
   Widget build(BuildContext context) => MergeSemantics(
@@ -539,7 +578,16 @@ class _AmountLine extends StatelessWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(label, semanticsLabel: spokenLabel),
-                LedgerAmount(Money.format(amount)),
+                if (amountLabel == null)
+                  LedgerAmount(Money.format(amount))
+                else
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      Text(amountLabel!),
+                      LedgerAmount(Money.format(amount)),
+                    ],
+                  ),
               ],
             ),
             if (detail != null && detail!.isNotEmpty)
@@ -685,7 +733,11 @@ class _QuickMealHistoryScreenState extends State<QuickMealHistoryScreen> {
               ),
             ),
           for (final meal in matches)
-            QuickMealHistoryTile(key: ValueKey(meal.id), meal: meal),
+            MealDeleteReveal(
+              key: ValueKey(meal.id),
+              meal: meal,
+              child: QuickMealHistoryTile(meal: meal),
+            ),
         ],
       ),
     );

@@ -203,7 +203,7 @@ void main() {
     await _openHistory(tester, repo);
     for (final id in ['absent', 'zero']) {
       await _tap(tester, find.byKey(ValueKey('meal-history-$id')));
-      expect(find.text('這餐你不用轉帳'), findsOneWidget);
+      expect(find.text(id == 'absent' ? '你未參與這餐' : '這餐你不用轉帳'), findsOneWidget);
       expect(find.textContaining('記入我的支出'), findsNothing);
       expect(undo, findsNothing);
       await _tap(tester, find.byType(BackButton));

@@ -410,9 +410,72 @@ void main() {
     expect(copied.last, r'轉給小林 NT$300');
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
-  testWidgets('我未出席或分到零元時，只顯示這餐不用轉帳', (tester) async {
+  testWidgets('本人與猴子同名但未出席，保留整桌清單、分享與每人實際收付說明', (t) async {
+    t.view.physicalSize = const Size(320, 540);
+    t.view.devicePixelRatio = 1;
+    t.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    final repo = MemorySplitRepository();
+    await repo.setDefaultName('猴子');
+    final monkey = await repo.createFriend('猴子');
+    final ming = await repo.createFriend('己銘');
+    final lun = await repo.createFriend('倫');
+    final dinner = QuickMeal(
+      id: 'friends-only',
+      createdAt: DateTime(2026, 12, 5),
+      total: 91500,
+      people: {monkey: '猴子', ming: '己銘', lun: '倫'},
+      payments: {monkey: 45000, ming: 33000, lun: 13500},
+    );
+    await repo.saveQuickMeal(dinner);
+    await showPage(t, repo, QuickMealResultScreen(meal: dinner));
+    expect(find.text('你未參與這餐').hitTestable(), findsOneWidget);
+    expect(find.text('這餐你不用轉帳'), findsNothing);
+    expect(find.textContaining('應轉金額'), findsNothing);
+    expect(find.textContaining('你應收'), findsNothing);
+    expect(find.textContaining('記入我的支出'), findsNothing);
+    expect(find.byKey(const ValueKey('meal-bank-open')), findsNothing);
+    await _tap(t, '分享分帳清單');
+    expect(find.text(dinner.shareText), findsOneWidget);
+    await _tap(t, '取消');
+    await _tap(t, '為什麼這樣轉？');
+    for (final (to, name, amount) in [
+      (monkey, '猴子', r'NT$145'),
+      (ming, '己銘', r'NT$25'),
+    ]) {
+      final row = find.byKey(ValueKey((lun, to)));
+      expect(
+        find.descendant(of: row, matching: find.text('倫 → $name')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: row, matching: find.text(amount)),
+        findsOneWidget,
+      );
+    }
+    for (final (id, detail) in [
+      (monkey, r'已付 NT$450 · 應收 NT$145'),
+      (ming, r'已付 NT$330 · 應收 NT$25'),
+      (lun, r'已付 NT$135 · 應付 NT$170'),
+    ]) {
+      final row = find.byKey(ValueKey('meal-share-$id'));
+      for (final text in ['應分攤', r'NT$305', detail]) {
+        expect(
+          find.descendant(of: row, matching: find.text(text)),
+          findsOneWidget,
+        );
+      }
+    }
+    final saved = (await repo.load()).quickMeals.single;
+    expect(saved.recordedAsPersonalExpense, isFalse);
+    expect(saved.sameContents(dinner), isTrue);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('本人已出席且不用轉帳時保留零額提示', (tester) async {
     final noPayment = [
-      meal('lin', {'lin': '小林', 'chen': '小陳'}, 60000),
       meal('!', {self: '我', '!': '小林'}, 1), // 這一分由付款人分攤。
       meal(self, two, 1), // 我先付且自己分攤全部。
     ];

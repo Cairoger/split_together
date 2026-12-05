@@ -112,6 +112,12 @@ class MemorySplitRepository extends LedgerRepository {
   }
 
   @override
+  Future<void> deleteQuickMeal(QuickMeal expected) async {
+    verifyQuickMealDeletion(_quickMeals[expected.id], expected);
+    _quickMeals.remove(expected.id);
+  }
+
+  @override
   Future<void> setQuickMealPersonalExpense(String mealId, bool recorded) async {
     final meal = _quickMeals[mealId];
     if (meal == null) throw const FormatException('找不到這筆聚餐紀錄');

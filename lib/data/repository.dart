@@ -22,6 +22,7 @@ abstract interface class SplitRepository {
   Future<void> archiveFriend(String id);
   Future<void> saveQuickMeal(QuickMeal meal);
   Future<void> updateQuickMeal(QuickMeal original, QuickMeal updated);
+  Future<void> deleteQuickMeal(QuickMeal expected);
   Future<void> setQuickMealPersonalExpense(String mealId, bool recorded);
   Future<void> setBankApp(
     BankAppChoice? choice, {
@@ -106,6 +107,15 @@ class QuickMealConflict extends FormatException {
 /// Each storage implementation applies these changes to the latest committed
 /// group in one atomic operation, including checking current balances.
 abstract class LedgerRepository implements SplitRepository {
+  // 確認視窗開啟後，若這餐或連動的個人記帳有變動，須重新核對。
+  void verifyQuickMealDeletion(QuickMeal? saved, QuickMeal expected) {
+    if (saved == null) throw const FormatException('找不到這筆聚餐紀錄');
+    if (!saved.sameContents(expected) ||
+        saved.recordedAsPersonalExpense != expected.recordedAsPersonalExpense) {
+      throw const QuickMealConflict();
+    }
+  }
+
   QuickMeal prepareQuickMealUpdate(
     QuickMeal? saved,
     QuickMeal original,

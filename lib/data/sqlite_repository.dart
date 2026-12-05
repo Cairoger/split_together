@@ -244,6 +244,22 @@ class SqliteSplitRepository extends LedgerRepository {
   }
 
   @override
+  Future<void> deleteQuickMeal(QuickMeal expected) async {
+    final db = await _database;
+    await db.transaction((tx) async {
+      final saved = await _loadQuickMeals(tx, id: expected.id);
+      verifyQuickMealDeletion(saved.firstOrNull, expected);
+      // 個人記帳旗標在主列，出席、交付和找零明細由外鍵一併移除。
+      final deleted = await tx.delete(
+        'quick_meals',
+        where: 'id = ?',
+        whereArgs: [expected.id],
+      );
+      if (deleted != 1) throw const FormatException('未能刪除這餐，請再試一次');
+    });
+  }
+
+  @override
   Future<void> setQuickMealPersonalExpense(String mealId, bool recorded) async {
     final db = await _database;
     final updated = await db.update(
