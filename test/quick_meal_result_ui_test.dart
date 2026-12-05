@@ -64,10 +64,202 @@ class _MealWithBothDirections extends QuickMeal {
   ];
 }
 
+class _RejectBank extends MemorySplitRepository {
+  @override
+  Future<void> setBankApp(
+    BankAppChoice? choice, {
+    List<String> favorites = const [],
+  }) async {
+    throw StateError('write failed');
+  }
+}
+
+Future<void> _tap(WidgetTester t, String label) async {
+  final target = find.text(label);
+  if (target.evaluate().isEmpty) {
+    await t.scrollUntilVisible(
+      target,
+      180,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView).first,
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+  }
+  await t.ensureVisible(target);
+  await t.pumpAndSettle();
+  await t.tap(target);
+  await t.pumpAndSettle();
+}
+
 void main() {
   const self = quickMealSelfId;
   const two = {self: '我', 'lin': '小林'};
   const three = {self: '我', 'lin': '小林', 'chen': '小陳'};
+
+  testWidgets('依保存份額標示平分尾差，換順序及名稱仍是同一人，整除不標示', (t) async {
+    for (final people in [
+      three,
+      {'chen': '小陳', 'lin': '改名', self: '我'},
+    ]) {
+      final dinner = QuickMeal.recorded(
+        id: 'old',
+        createdAt: DateTime(2025),
+        total: 100000,
+        payerId: self,
+        people: people,
+        shares: const {self: 33333, 'lin': 33334, 'chen': 33333},
+      );
+      await showPage(
+        t,
+        MemorySplitRepository(),
+        Scaffold(
+          body: SingleChildScrollView(
+            child: MealBreakdown(meal: dinner, insidePreview: true),
+          ),
+        ),
+      );
+      expect(find.textContaining('尾差'), findsOneWidget);
+      final row = find.byKey(const ValueKey('meal-share-lin'));
+      expect(
+        find.descendant(of: row, matching: find.text(r'NT$333.34')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: row, matching: find.text(r'含 NT$0.01 平分尾差')),
+        findsOneWidget,
+      );
+    }
+    final even = meal(self, {...three, 'an': '小安'}, 219600);
+    await showPage(
+      t,
+      MemorySplitRepository(),
+      QuickMealResultScreen(meal: even),
+    );
+    await _tap(t, '實付與找零明細');
+    expect(find.textContaining('尾差'), findsNothing);
+    expect(find.byKey(const ValueKey('meal-share-lin')), findsOneWidget);
+  });
+
+  testWidgets('個別提醒與整桌都先預覽，取消無動作，複製與畫面同文且僅含該筆資訊', (t) async {
+    t.view.physicalSize = const Size(320, 540);
+    t.view.devicePixelRatio = 1;
+    t.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    final repo = MemorySplitRepository();
+    final lin = await repo.createFriend('小林');
+    final an = await repo.createFriend('小安');
+    await repo.setFriendAccount(lin, '822', '000123456789');
+    final dinner = QuickMeal(
+      id: 'saved',
+      createdAt: DateTime(2026, 12, 1),
+      mealDate: DateTime(2026, 11, 30),
+      title: '餐廳私人名稱',
+      total: 90000,
+      payerId: self,
+      people: {self: '我', lin: '小林', an: '小安'},
+    );
+    await repo.saveQuickMeal(dinner);
+    final copies = <String>[], shares = <Object?>[];
+    const share = MethodChannel('split_together/meal_share');
+    final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(share, (call) async {
+      shares.add(call.arguments);
+      return null;
+    });
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copies.add(call.arguments['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(share, null);
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+    await showPage(t, repo, QuickMealResultScreen(meal: dinner));
+    await _tap(t, '複製給小林');
+    const individual = '2026/11/30\n小林，請轉給我 NT\$300';
+    expect(find.text(individual), findsOneWidget);
+    expect(copies, isEmpty);
+    await _tap(t, '取消');
+    expect(copies, isEmpty);
+    await _tap(t, '複製給小林');
+    await _tap(t, '確認複製');
+    expect(copies, [individual]);
+    await _tap(t, '分享分帳清單');
+    expect(find.text(dinner.shareText), findsOneWidget);
+    expect(dinner.shareText, isNot(contains('餐廳私人名稱')));
+    await _tap(t, '取消');
+    expect(copies, [individual]);
+    await _tap(t, '分享分帳清單');
+    await t.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('複製清單'),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(copies, [individual, dinner.shareText]);
+    expect(shares, isEmpty);
+    expect((await repo.load()).quickMeals.single.sameContents(dinner), isTrue);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('官方頁面開啟失敗只提示該頁並可查看原款項，不自動複製', (t) async {
+    final repo = MemorySplitRepository();
+    await repo.setBankApp(
+      const BankAppChoice(id: 'tw.gov.post.mpost', label: '行動郵局'),
+    );
+    final calls = <String>[];
+    const bank = MethodChannel('split_together/bank_launcher');
+    final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(bank, (call) async {
+      calls.add(call.method);
+      return false;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(bank, null));
+    await showPage(
+      t,
+      repo,
+      QuickMealResultScreen(meal: meal('lin', two, 60000)),
+    );
+    await _tap(t, '從 App Store 查看行動郵局');
+    expect(find.textContaining('無法開啟銀行官方頁面'), findsOneWidget);
+    expect(find.text('切換銀行'), findsOneWidget);
+    await _tap(t, '查看轉帳資訊');
+    expect(find.text(r'轉給小林 NT$300'), findsOneWidget);
+    expect(calls, ['openOfficialPage']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('儲存銀行偏好失敗另給提示，沒有嘗試開啟或複製', (t) async {
+    final repo = _RejectBank();
+    final calls = <String>[];
+    const bank = MethodChannel('split_together/bank_launcher');
+    final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(bank, (call) async {
+      calls.add(call.method);
+      return false;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(bank, null));
+    await showPage(
+      t,
+      repo,
+      QuickMealResultScreen(meal: meal('lin', two, 60000)),
+    );
+    await _tap(t, '選擇我的轉帳 App');
+    await _tap(t, '行動郵局');
+    expect(find.textContaining('無法儲存銀行選擇'), findsOneWidget);
+    expect(find.textContaining('無法開啟'), findsNothing);
+    expect((await repo.load()).bankApp, isNull);
+    expect(calls, isEmpty);
+    await _tap(t, '切換銀行');
+    expect(find.text('選擇轉帳銀行'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('同時有應付和應收時分列兩種方向、對象與金額；只突出轉帳操作', (tester) async {
     await showPage(
@@ -80,11 +272,12 @@ void main() {
     expect(find.text(r'轉給小美 NT$100'), findsOneWidget);
     expect(find.text(r'這餐你應收 NT$200'), findsOneWidget);
     expect(find.text(r'小林 要轉給你 NT$200'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('選擇我的轉帳 App'), 160);
     expect(find.widgetWithText(FilledButton, '選擇我的轉帳 App'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '分享分帳清單'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  testWidgets('窄螢幕已儲存結果保留編輯與唯一主操作，餐費排在收款資料之前', (tester) async {
+  testWidgets('窄螢幕已儲存結果保留編輯與唯一主操作，收款資料和餐費排在自己的銀行之前', (tester) async {
     tester.view.physicalSize = const Size(320, 540);
     tester.view.devicePixelRatio = 1;
     tester.platformDispatcher.textScaleFactorTestValue = 1.6;
@@ -103,7 +296,6 @@ void main() {
     );
     final edit = find.byTooltip('編輯這餐');
     expect(tester.getSize(edit).height, greaterThanOrEqualTo(48));
-    expect(find.byType(FilledButton), findsOneWidget);
     final summary = find.text(r'你要轉出 NT$300');
     final share = find.text(r'你的餐費 NT$300');
     final scroll = find
@@ -121,10 +313,16 @@ void main() {
     await tester.pumpAndSettle();
     final position = tester.state<ScrollableState>(scroll).position;
     final costTop = position.pixels + tester.getTopLeft(share).dy;
-    final transfer = find.text('轉帳資訊');
+    final transfer = find.text('我的轉帳 App');
     await tester.scrollUntilVisible(transfer, 120, scrollable: scroll);
     await tester.pumpAndSettle();
     expect(costTop, lessThan(position.pixels + tester.getTopLeft(transfer).dy));
+    await tester.scrollUntilVisible(
+      find.text('選擇我的轉帳 App'),
+      120,
+      scrollable: scroll,
+    );
+    expect(find.byType(FilledButton), findsOneWidget);
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
@@ -173,6 +371,10 @@ void main() {
     expect(sent, isEmpty);
     await tester.tap(button);
     await tester.pumpAndSettle();
+    expect(sent, isEmpty);
+    expect(find.text(dinner.shareText), findsOneWidget);
+    await tester.tap(find.text('開啟系統分享'));
+    await tester.pumpAndSettle();
     expect(sent.single.method, 'shareText');
     expect(sent.single.arguments, dinner.shareText);
   });
@@ -197,12 +399,13 @@ void main() {
     );
     expect(find.text(r'你要轉給小林 NT$300').hitTestable(), findsOneWidget);
     expect(find.byKey(const ValueKey('meal-bank-open')), findsNothing);
+    await tester.scrollUntilVisible(find.text('複製清單'), 120);
     await tester.tap(find.text('複製清單'));
     await tester.pumpAndSettle();
     expect(copied.single, dinner.shareText);
-    await tester.ensureVisible(find.text('複製轉帳資訊'));
+    await tester.scrollUntilVisible(find.text('複製小林的轉帳資訊'), -120);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('複製轉帳資訊'));
+    await tester.tap(find.text('複製小林的轉帳資訊'));
     await tester.pumpAndSettle();
     expect(copied.last, r'轉給小林 NT$300');
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
@@ -233,6 +436,90 @@ void main() {
       expect(find.widgetWithText(FilledButton, '分享分帳清單'), findsNothing);
     }
   });
+
+  testWidgets('兩位各收一百元，具名複製與切換自己的銀行互不影響', (tester) async {
+    final repo = MemorySplitRepository();
+    final lin = await repo.createFriend('小林');
+    final an = await repo.createFriend('小安');
+    const number = '000123456789';
+    await repo.setFriendAccount(lin, '822', number);
+    await repo.setBankApp(
+      const BankAppChoice(id: 'tw.gov.post.mpost', label: '行動郵局'),
+    );
+    final dinner = QuickMeal(
+      id: 'pair',
+      createdAt: DateTime.utc(2026),
+      total: 60000,
+      people: {self: '我', lin: '小林', an: '小安'},
+      payments: {lin: 30000, an: 30000},
+    );
+    await repo.saveQuickMeal(dinner);
+    const bank = MethodChannel('split_together/bank_launcher');
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(bank, (c) async {
+      calls.add(c);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(bank, null));
+    await showPage(
+      tester,
+      repo,
+      QuickMealResultScreen(meal: dinner),
+      theme: darkTheme,
+    );
+    Future<void> tap(String label) async {
+      final target = find.text(label);
+      final scroll = find
+          .descendant(
+            of: find.byType(ListView).first,
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      tester.state<ScrollableState>(scroll).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      if (target.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(target, 120, scrollable: scroll);
+      }
+      await Scrollable.ensureVisible(tester.element(target), alignment: 0.5);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text(r'轉給小林 NT$100'), findsOneWidget);
+    expect(find.text(r'轉給小安 NT$100'), findsOneWidget);
+    expect(find.text('822 中國信託 · 末四碼 6789'), findsOneWidget);
+    expect(find.text('尚未儲存收款帳號'), findsOneWidget);
+    expect(find.text('複製小安的收款帳號'), findsNothing);
+    expect(find.textContaining(number), findsNothing);
+    expect(find.bySemanticsLabel('複製小林的轉帳資訊'), findsOneWidget);
+    expect(find.bySemanticsLabel('複製小安的轉帳資訊'), findsOneWidget);
+    await tap('切換我的銀行');
+    await tap('台新行動銀行');
+    expect(find.text('開啟我的台新行動銀行 App'), findsOneWidget);
+    expect(calls, isEmpty);
+    await tap('複製小林的轉帳資訊');
+    expect(find.text('已複製小林的轉帳資訊，含收款帳號。'), findsOneWidget);
+    expect(
+      tester.getSemantics(find.text('已複製小林的轉帳資訊，含收款帳號。')).label,
+      contains('已複製小林'),
+    );
+    expect(find.text('822 中國信託 · 末四碼 6789'), findsOneWidget);
+    expect(find.textContaining(number), findsNothing);
+    await tap('複製小安的轉帳資訊');
+    expect(find.text('已複製小安的姓名與金額。'), findsOneWidget);
+    expect(
+      tester.getSemantics(find.text('已複製小安的姓名與金額。')).label,
+      contains('已複製小安'),
+    );
+    expect(calls.map((c) => (c.method, c.arguments)), [
+      ('copyTransferInfo', '轉給小林 NT\$100\n822 中國信託 $number'),
+      ('copyTransferInfo', r'轉給小安 NT$100'),
+    ]);
+    expect(dinner.shareText, isNot(contains(number)));
+    expect((await repo.load()).quickMeals.single.shareText, dinner.shareText);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('歷史結果顯示拆給兩位收款人的金額、各自帳號與同一份分享清單', (tester) async {
     final repo = MemorySplitRepository();
@@ -278,7 +565,7 @@ void main() {
     expect(find.text(r'你要轉出 NT$549'), findsOneWidget);
     expect(find.text(r'轉給A NT$51'), findsOneWidget);
     expect(find.text(r'轉給B NT$498'), findsOneWidget);
-    expect(find.text('開啟銀行 App'), findsOneWidget);
+
     final scroll = find
         .descendant(
           of: find.byType(ListView),
@@ -295,19 +582,23 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tapDown(find.text('開啟銀行 App'));
     await tapDown(find.text('複製A的收款帳號'));
     await tapDown(find.text('複製B的收款帳號'));
+    await tapDown(find.text('開啟我的行動郵局 App'));
     expect(bankCalls.map((c) => (c.method, c.arguments)), [
-      ('openApp', bankChoice.id),
       ('copyAccount', accountA),
       ('copyAccount', accountB),
+      ('openApp', bankChoice.id),
     ]);
     expect(
       (await repo.load()).quickMeals.single.recordedAsPersonalExpense,
       isFalse,
     );
     await tapDown(find.text('分享分帳清單'));
+    expect(shareTexts, isEmpty);
+    expect(find.text(dinner.shareText), findsOneWidget);
+    await tester.tap(find.text('開啟系統分享'));
+    await tester.pumpAndSettle();
     expect(shareTexts.single, dinner.shareText);
     for (final account in [accountA, accountB]) {
       expect(shareTexts.single, isNot(contains(account)));

@@ -11,17 +11,36 @@ typedef _Row = Map<String, Object?>;
 final class LedgerBackup {
   LedgerBackup._(this.data, this.createdAt);
 
-  factory LedgerBackup.fromData(AppData data, DateTime createdAt) =>
-      LedgerBackup._(_readData(_writeData(data), _version), createdAt.toUtc());
+  factory LedgerBackup.fromData(AppData data, DateTime createdAt) {
+    final version = _versionFor(data);
+    return LedgerBackup._(
+      _readData(_writeData(data, version), version),
+      createdAt.toUtc(),
+    );
+  }
 
   static const maxBytes = 32 * 1024 * 1024;
   static const _format = 'SplitTogether-Ledger';
-  static const _version = 3;
+  static const _latestVersion = 4;
+
+  // 沒有新版欄位的帳本仍可匯給支援格式 3 的裝置。
+  static int _versionFor(AppData data) =>
+      data.quickMeals.any(
+            (m) => m.explicitMealDate != null || m.title.isNotEmpty,
+          ) ||
+          data.groups.any(
+            (g) => g.expenses.any(
+              (e) => e.method == SplitMethod.equal && e.inputs.isNotEmpty,
+            ),
+          )
+      ? 4
+      : 3;
   final AppData data;
   final DateTime createdAt;
 
   Future<Uint8List> encode() async {
-    final content = _content(_version, createdAt, _writeData(data));
+    final version = _versionFor(data);
+    final content = _content(version, createdAt, _writeData(data, version));
     final bytes = utf8.encode(
       jsonEncode({...content, 'sha256': await _checksum(content)}),
     );
@@ -41,7 +60,7 @@ final class LedgerBackup {
     }
     if (json is! _Row || json['format'] != _format) _invalid();
     final version = _integer(json['version']);
-    if (version < 1 || version > _version) {
+    if (version < 1 || version > _latestVersion) {
       throw const FormatException('這個備份格式版本尚未支援。請確認 App 版本。');
     }
     final row = _fields(json, 'format version createdAt data sha256');
@@ -121,7 +140,7 @@ String _unique(Object? value, Set<String> seen) {
   return id;
 }
 
-_Row _writeData(AppData data) => {
+_Row _writeData(AppData data, int version) => {
   'currency': 'TWD',
   'friends': [
     for (final f in data.friends)
@@ -133,6 +152,7 @@ _Row _writeData(AppData data) => {
       {
         'id': m.id,
         'createdAt': _iso(m.createdAt),
+        if (version >= 4) ...{'mealDate': m.mealDateKey, 'title': m.title},
         'totalMinor': m.total,
         'payments': m.payments,
         'changeReceived': m.changeReceived,
@@ -250,7 +270,7 @@ AppData _readData(_Row data, int version) {
       members: members,
       expenses: _list(
         row['expenses'],
-        (e) => _readExpense(e, localIds, expenseIds),
+        (e) => _readExpense(e, localIds, expenseIds, version),
       ),
       repayments: _list(
         row['repayments'],
@@ -265,12 +285,16 @@ AppData _readData(_Row data, int version) {
     final row = _fields(raw, switch (version) {
       1 => '$base payerId',
       2 => '$base payerId recordedAsPersonalExpense',
-      _ => '$base payments changeReceived recordedAsPersonalExpense',
+      3 => '$base payments changeReceived recordedAsPersonalExpense',
+      _ =>
+        '$base payments changeReceived recordedAsPersonalExpense mealDate title',
     });
     final total = _amount(row['totalMinor']);
     final meal = QuickMeal.recorded(
       id: _unique(row['id'], mealIds),
       createdAt: _date(row['createdAt']),
+      mealDate: QuickMeal.parseMealDate(row['mealDate']),
+      title: version >= 4 ? _string(row['title'], allowEmpty: true) : null,
       total: total,
       payments: version < 3
           ? {_string(row['payerId']): total}
@@ -298,7 +322,12 @@ AppData _readData(_Row data, int version) {
   );
 }
 
-Expense _readExpense(Object? raw, Set<String> members, Set<String> expenseIds) {
+Expense _readExpense(
+  Object? raw,
+  Set<String> members,
+  Set<String> expenseIds,
+  int version,
+) {
   final e = _fields(
     raw,
     'id title amountMinor payerId method category spentAt note createdAt updatedAt shares inputs',
@@ -315,8 +344,10 @@ Expense _readExpense(Object? raw, Set<String> members, Set<String> expenseIds) {
       !shares.keys.every(members.contains)) {
     _invalid();
   }
-  if (method == SplitMethod.equal && inputs.isNotEmpty) _invalid();
-  final expected = SplitService.divide(
+  if (version < 4 && method == SplitMethod.equal && inputs.isNotEmpty) {
+    _invalid();
+  }
+  final expected = SplitService.divideExpense(
     amount,
     method,
     shares.keys.toList(),

@@ -104,6 +104,11 @@ void main() {
     expect(find.text('請填寫朋友姓名'), findsOneWidget);
     await input(t, '名稱', '  小安  ');
     await tap(t, find.text('儲存'));
+    expect(find.text('已有同名朋友'), findsOneWidget);
+    await tap(t, find.text('修改名稱'));
+    expect(c.data.activeFriends.firstWhere((f) => f.id == lin.id).name, '小林');
+    await tap(t, find.text('儲存'));
+    await tap(t, find.text('仍使用同名'));
     expect(
       c.data.activeFriends.map((f) => f.id),
       unorderedEquals([lin.id, an.id]),
@@ -136,6 +141,137 @@ void main() {
     expect(attendee(lin.id), findsNothing);
     expect(t.widget<FilterChip>(attendee(an.id)).selected, isFalse);
     expect(find.byType(CheckboxListTile), findsNothing);
+  });
+
+  testWidgets('聚餐新增同名朋友可選擇保留，同名兩人各自先付和領找零，改名移出不影響舊餐', (t) async {
+    final repo = MemorySplitRepository();
+    final payer = await repo.createFriend('小禾');
+    final c = AppController(repo);
+    await c.initialize();
+    addTearDown(c.dispose);
+    await showPage(t, c, const HomeScreen());
+    await tap(t, find.text('開始聚餐分帳'));
+    Finder key(String id) => find.byKey(ValueKey(id));
+    Future<void> reveal(Finder target) async {
+      if (target.evaluate().isEmpty) {
+        final scroll = find
+            .descendant(
+              of: find.byType(ListView).first,
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        t.state<ScrollableState>(scroll).position.jumpTo(0);
+        await t.pumpAndSettle();
+        await t.scrollUntilVisible(target, 160, scrollable: scroll);
+      }
+      await t.ensureVisible(target);
+      await t.pumpAndSettle();
+    }
+
+    Future<void> press(String id) async {
+      await reveal(key(id));
+      await tap(t, key(id));
+    }
+
+    Future<void> amount(String id, String value) async {
+      await reveal(key(id));
+      await t.enterText(key(id), value);
+      await t.pumpAndSettle();
+    }
+
+    await press('meal-add-friend');
+    await input(t, '名稱', ' 小禾 ');
+    await tap(t, find.text('儲存'));
+    expect(c.data.activeFriends, hasLength(1));
+    await tap(t, find.text('仍使用同名'));
+    final receiver = c.data.activeFriends.singleWhere((f) => f.id != payer).id;
+    final labels = c.data.quickMealPeople;
+    expect(labels[payer], isNot(labels[receiver]));
+    await amount('meal-amount', '600');
+    for (final id in [quickMealSelfId, payer, receiver]) {
+      await press('meal-attendee-$id');
+    }
+    await press('meal-payer-$payer');
+    await press('meal-add-payer');
+    await press('meal-payer-$quickMealSelfId');
+    await amount('meal-payer-amount-$payer', '500');
+    await amount('meal-payer-amount-$quickMealSelfId', '104');
+    await press('meal-change-$receiver');
+    await press('meal-save');
+    final meal = c.data.quickMeals.single;
+    expect(meal.payments, {payer: 50000, quickMealSelfId: 10400});
+    expect(meal.changeReceived, {receiver: 400});
+    expect(meal.shareText, contains('${labels[payer]} NT\$500'));
+    expect(meal.shareText, contains('找零：${labels[receiver]} NT\$4'));
+    await c.change((r) => r.renameFriend(receiver, '同事小禾'));
+    await c.change((r) => r.archiveFriend(receiver));
+    final saved = (await repo.load()).quickMeals.single;
+    expect(saved.shareText, meal.shareText);
+    expect(saved.people, meal.people);
+    expect(saved.shares, meal.shares);
+    expect(saved.payments, meal.payments);
+    expect(saved.changeReceived, meal.changeReceived);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await tap(t, find.text('開始聚餐分帳'));
+    expect(key('meal-attendee-$receiver'), findsNothing);
+    expect(key('meal-attendee-$payer'), findsOneWidget);
+  });
+
+  testWidgets('設定新增可返回辨識名稱，未改名與已移出者不誤判為同名', (t) async {
+    final repo = MemorySplitRepository();
+    final prior = await repo.createFriend('小禾');
+    final archived = await repo.createFriend('小安');
+    await repo.archiveFriend(archived);
+    final c = AppController(repo);
+    await c.initialize();
+    addTearDown(c.dispose);
+    await showPage(t, c, const FriendsScreen());
+    await tap(t, find.byTooltip('小禾的名單選項'));
+    await tap(t, find.text('重新命名'));
+    await tap(t, find.text('儲存'));
+    expect(find.byType(AlertDialog), findsNothing);
+    await tap(t, find.text('新增常用朋友'));
+    await input(t, '名稱', '小禾');
+    await tap(t, find.text('儲存'));
+    await tap(t, find.text('修改名稱'));
+    expect(c.data.activeFriends.single.id, prior);
+    expect(t.widget<TextField>(field('名稱')).controller!.text, '小禾');
+    await input(t, '名稱', '小安');
+    await tap(t, find.text('儲存'));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(c.data.activeFriends, hasLength(2));
+    expect(c.data.activeFriends.last.id, isNot(archived));
+  });
+
+  testWidgets('群組存為常用及連結時提醒同名，修改朋友名稱不會改掉群組姓名', (t) async {
+    final repo = MemorySplitRepository();
+    final existing = await repo.createFriend('小禾');
+    await repo.createFriend('小安');
+    final id = await repo.createGroup('測試', '生活', ['小安']);
+    final c = AppController(repo);
+    await c.initialize();
+    addTearDown(c.dispose);
+    await showPage(t, c, MembersScreen(groupId: id));
+    await tap(t, find.text('新增成員'));
+    await input(t, '成員名稱', '小禾');
+    await tap(t, find.text('存為常用朋友'));
+    await tap(t, find.text('加入成員'));
+    await tap(t, find.text('仍使用同名'));
+    final added = c.group(id).members.singleWhere((m) => m.name == '小禾');
+    expect(added.friendId, isNot(existing));
+    expect(c.data.activeFriends.where((f) => f.name == '小禾'), hasLength(2));
+    await tap(t, find.byTooltip('小安的成員選項'));
+    await tap(t, find.text('連結常用朋友'));
+    await tap(t, find.text('儲存連結'));
+    await tap(t, find.text('修改名稱'));
+    await input(t, '朋友名稱', '同事小安');
+    await tap(t, find.text('儲存連結'));
+    final linked = c.group(id).members.singleWhere((m) => m.name == '小安');
+    expect(
+      c.data.activeFriends.singleWhere((f) => f.id == linked.friendId).name,
+      '同事小安',
+    );
   });
 
   testWidgets('移出常用名單後原群組可查看收款資料，新增成員不再列出該朋友', (t) async {

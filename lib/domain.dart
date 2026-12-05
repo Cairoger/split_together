@@ -157,7 +157,7 @@ class Ledger {
 enum AppAppearance { light, dark }
 
 class AppData {
-  const AppData({
+  AppData({
     required this.defaultName,
     required this.groups,
     this.appearance = AppAppearance.light,
@@ -165,8 +165,8 @@ class AppData {
     this.friends = const [],
     this.bankApp,
     this.favoriteBankIds = const [],
-    this.quickMeals = const [],
-  });
+    Iterable<QuickMeal> quickMeals = const [],
+  }) : _storedMeals = List.unmodifiable(quickMeals);
   final String defaultName;
   final AppAppearance appearance;
   final bool hasSeenExampleResult;
@@ -174,10 +174,50 @@ class AppData {
   final BankAppChoice? bankApp;
   final List<String> favoriteBankIds;
   final List<Ledger> groups;
-  final List<QuickMeal> quickMeals;
+  // 保留本機寫入順序，兩筆時間戳相同時仍可區分先後。
+  final List<QuickMeal> _storedMeals;
+  late final List<QuickMeal> quickMeals = List.unmodifiable(
+    _storedMeals.toList()..sort(QuickMeal.newestMealFirst),
+  );
 
   List<SavedFriend> get activeFriends =>
       friends.where((friend) => !friend.isArchived).toList();
+
+  // 帶入上次出席者依儲存次序。只有舊帳或匯入紀錄時沿用原建立次序。
+  QuickMeal? get lastSavedMeal {
+    QuickMeal? latest;
+    for (final meal in _storedMeals) {
+      final stamp = meal.savedAt, current = latest?.savedAt;
+      if (latest == null ||
+          (stamp != null && (current == null || !stamp.isBefore(current))) ||
+          (stamp == null &&
+              current == null &&
+              QuickMeal._byCreation(meal, latest) < 0)) {
+        latest = meal;
+      }
+    }
+    return latest;
+  }
+
+  QuickMeal? recentDuplicate(QuickMeal draft, {DateTime? now}) {
+    if (draft._hasGuest) return null;
+    final end = now ?? DateTime.now();
+    final start = end.subtract(const Duration(minutes: 5));
+    QuickMeal? match;
+    for (final meal in _storedMeals) {
+      final stamp = meal.savedAt;
+      if (stamp == null ||
+          stamp.isBefore(start) ||
+          stamp.isAfter(end) ||
+          meal.id == draft.id ||
+          meal._hasGuest ||
+          !draft._matchesCash(meal)) {
+        continue;
+      }
+      if (match == null || !stamp.isBefore(match.savedAt!)) match = meal;
+    }
+    return match;
+  }
 
   ({List<QuickMeal> meals, int monthTotal}) personalExpenses(
     DateTime asOf, {
@@ -186,13 +226,13 @@ class AppData {
     final local = asOf.toLocal();
     final start = DateTime(local.year, local.month);
     final end = DateTime(local.year, local.month + 1);
-    // 聚餐已依原始日期由新到舊載入，記帳與取消都不改變順序。
+    // 聚餐已依用餐日期由新到舊載入，記帳與取消都不改變順序。
     final meals = <QuickMeal>[];
     var monthTotal = 0;
     for (final meal in quickMeals) {
       if (!meal.recordedAsPersonalExpense) continue;
       final inMonth =
-          !meal.createdAt.isBefore(start) && meal.createdAt.isBefore(end);
+          !meal.mealDate.isBefore(start) && meal.mealDate.isBefore(end);
       if (inMonth) monthTotal += meal.selfShare;
       if (inMonth || !monthOnly) meals.add(meal);
     }
@@ -301,12 +341,32 @@ abstract final class Money {
 }
 
 abstract final class SplitService {
-  static Map<String, int> divide(
+  // 群組平分的 inputs 只記有加點的成員及其金額。共同部分沿用原平分尾差規則。
+  static Map<String, int> divideExpense(
     int amount,
     SplitMethod method,
     List<String> memberIds,
     Map<String, int> inputs,
   ) {
+    if (method != SplitMethod.equal || inputs.isEmpty) {
+      return divide(amount, method, memberIds, inputs);
+    }
+    final ids = _validateParticipants(amount, memberIds);
+    if (!inputs.keys.every(ids.contains) ||
+        inputs.values.any((n) => n <= 0 || n > Money.maxMinor)) {
+      throw const FormatException('請為參與分攤的人填寫有效的加點金額。');
+    }
+    final shared = amount - inputs.values.fold<int>(0, (sum, n) => sum + n);
+    if (shared < 0) {
+      throw FormatException('個人加點超出帳單 ${Money.format(-shared)}，請調整金額。');
+    }
+    final base = shared == 0
+        ? const <String, int>{}
+        : divide(shared, SplitMethod.equal, memberIds, const {});
+    return {for (final id in ids) id: (base[id] ?? 0) + (inputs[id] ?? 0)};
+  }
+
+  static Set<String> _validateParticipants(int amount, List<String> memberIds) {
     if (amount <= 0 || amount > Money.maxMinor) {
       throw const FormatException('消費金額超出可輸入範圍。');
     }
@@ -317,6 +377,16 @@ abstract final class SplitService {
     if (ids.length != memberIds.length || ids.any((id) => id.trim().isEmpty)) {
       throw const FormatException('參與者無效或重複。');
     }
+    return ids;
+  }
+
+  static Map<String, int> divide(
+    int amount,
+    SplitMethod method,
+    List<String> memberIds,
+    Map<String, int> inputs,
+  ) {
+    final ids = _validateParticipants(amount, memberIds);
     if (method != SplitMethod.equal &&
         (inputs.length != ids.length || !ids.every(inputs.containsKey))) {
       throw const FormatException('請填寫每位參與者的分攤資料。');
@@ -371,27 +441,40 @@ abstract final class SplitService {
   }
 }
 
-abstract final class BalanceService {
-  static Map<String, int> balances(Ledger group) {
-    final result = {for (final member in group.members) member.id: 0};
-    void credit(String memberId, int delta) {
-      final prior = result[memberId];
-      if (prior == null) throw const FormatException('紀錄含有不屬於此群組的成員。');
-      result[memberId] = prior + delta;
-    }
+class MemberBalance {
+  MemberBalance._();
 
+  int _advanced = 0, _share = 0, _repaid = 0, _received = 0;
+  int get advanced => _advanced;
+  int get share => _share;
+  int get repaid => _repaid;
+  int get received => _received;
+  int get net => advanced - share + repaid - received;
+}
+
+abstract final class BalanceService {
+  // 畫面上的四項明細與結算共用同一份加總，包含已停用成員的歷史款項。
+  static Map<String, MemberBalance> breakdown(Ledger group) {
+    final result = {
+      for (final member in group.members) member.id: MemberBalance._(),
+    };
+    MemberBalance member(String id) =>
+        result[id] ?? (throw const FormatException('紀錄含有不屬於此群組的成員。'));
     for (final expense in group.expenses) {
-      credit(expense.payerId, expense.amount);
+      member(expense.payerId)._advanced += expense.amount;
       for (final share in expense.shares.entries) {
-        credit(share.key, -share.value);
+        member(share.key)._share += share.value;
       }
     }
     for (final payment in group.repayments) {
-      credit(payment.fromId, payment.amount);
-      credit(payment.toId, -payment.amount);
+      member(payment.fromId)._repaid += payment.amount;
+      member(payment.toId)._received += payment.amount;
     }
     return result;
   }
+
+  static Map<String, int> balances(Ledger group) =>
+      breakdown(group).map((id, detail) => MapEntry(id, detail.net));
 
   static ({int receivable, int payable, int net}) overview(
     Iterable<Ledger> groups,

@@ -11,6 +11,8 @@ class QuickMeal {
   factory QuickMeal({
     required String id,
     required DateTime createdAt,
+    DateTime? mealDate,
+    String? title,
     required int total,
     String? payerId,
     Map<String, int>? payments,
@@ -19,6 +21,8 @@ class QuickMeal {
   }) => QuickMeal.recorded(
     id: id,
     createdAt: createdAt,
+    mealDate: mealDate,
+    title: title,
     total: total,
     payerId: payerId,
     payments: payments,
@@ -36,6 +40,9 @@ class QuickMeal {
   QuickMeal.recorded({
     required this.id,
     required DateTime createdAt,
+    DateTime? mealDate,
+    DateTime? savedAt,
+    String? title,
     required this.total,
     String? payerId,
     Map<String, int>? payments,
@@ -44,6 +51,9 @@ class QuickMeal {
     required Map<String, int> shares,
     this.recordedAsPersonalExpense = false,
   }) : createdAt = createdAt.toUtc(),
+       explicitMealDate = mealDate == null ? null : _calendarDay(mealDate),
+       savedAt = savedAt?.toUtc(),
+       title = title?.trim() ?? '',
        people = Map.unmodifiable(people),
        shares = Map.unmodifiable(shares),
        payments = Map.unmodifiable(payments ?? {?payerId: total}),
@@ -78,6 +88,53 @@ class QuickMeal {
 
   final String id;
   final DateTime createdAt;
+  // 手選日期是日曆上的一天。舊帳沒有此欄，維持依建立時間換算本地日期。
+  final DateTime? explicitMealDate;
+  final String title;
+  final DateTime? savedAt; // 僅本機首次寫入時設定，舊帳與匯入資料留空。
+  DateTime get mealDate =>
+      explicitMealDate ?? _calendarDay(createdAt.toLocal());
+  String get displayTitle => title.isEmpty ? '快速聚餐' : title;
+
+  static DateTime _calendarDay(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  String? get mealDateKey =>
+      explicitMealDate?.toIso8601String().split('T').first;
+
+  static DateTime? parseMealDate(Object? key) {
+    if (key == null) return null;
+    if (key is String) {
+      final date = DateTime.tryParse(key);
+      if (date != null && date.toIso8601String().split('T').first == key) {
+        return date;
+      }
+    }
+    throw const FormatException('用餐日期無效。');
+  }
+
+  static int _byCreation(QuickMeal a, QuickMeal b) {
+    final order = b.createdAt.compareTo(a.createdAt);
+    return order != 0 ? order : b.id.compareTo(a.id);
+  }
+
+  static int newestMealFirst(QuickMeal a, QuickMeal b) {
+    final order = b.mealDate.compareTo(a.mealDate);
+    return order != 0 ? order : _byCreation(a, b);
+  }
+
+  bool get _hasGuest => people.keys.any(
+    (person) => person != quickMealSelfId && !needsSavedFriend(person),
+  );
+
+  bool _matchesCash(QuickMeal other) =>
+      total == other.total &&
+      people.length == other.people.length &&
+      people.keys.every(
+        (id) =>
+            other.people.containsKey(id) &&
+            payments[id] == other.payments[id] &&
+            changeReceived[id] == other.changeReceived[id],
+      );
   final int total;
   final Map<String, String> people;
   final Map<String, int> shares;
@@ -118,6 +175,8 @@ class QuickMeal {
   }
 
   QuickMeal edited({
+    DateTime? mealDate,
+    String? title,
     required int total,
     required Map<String, String> people,
     required Map<String, int> payments,
@@ -145,6 +204,11 @@ class QuickMeal {
     return QuickMeal.recorded(
       id: id,
       createdAt: createdAt,
+      mealDate: mealDate == null || _calendarDay(mealDate) == this.mealDate
+          ? explicitMealDate
+          : mealDate,
+      title: title ?? this.title,
+      savedAt: savedAt,
       total: total,
       people: attendees,
       payments: payments,
@@ -158,9 +222,18 @@ class QuickMeal {
 
   QuickMeal withPersonalExpenseRecorded(bool recorded) {
     if (recorded == recordedAsPersonalExpense) return this;
+    return _withStatus(recorded, savedAt);
+  }
+
+  QuickMeal firstSavedNow() => _withStatus(false, DateTime.now().toUtc());
+
+  QuickMeal _withStatus(bool recorded, DateTime? stamp) {
     return QuickMeal.recorded(
       id: id,
       createdAt: createdAt,
+      mealDate: explicitMealDate,
+      title: title,
+      savedAt: stamp,
       total: total,
       payments: payments,
       changeReceived: changeReceived,
@@ -196,7 +269,7 @@ class QuickMeal {
     final equalShares = shares.values.every((amount) => amount == firstShare);
     final perPerson = equalShares ? '（每人 ${Money.format(firstShare)}）' : '';
     return [
-      '${shortDate(createdAt)} 聚餐分帳',
+      '${shortDate(mealDate)} 聚餐分帳',
       '總額 ${Money.format(total)}｜${people.length} 人平分$perPerson',
       if (payments.length == 1)
         '付款人：$payerNames'
@@ -215,30 +288,32 @@ class QuickMeal {
       '${people[id]} ${Money.format(amounts[id]!)}',
   ].join('、');
 
-  bool hasSameSettlement(QuickMeal other) {
-    if (transfers.length != other.transfers.length) return false;
-    for (var i = 0; i < transfers.length; i++) {
-      final a = transfers[i];
-      final b = other.transfers[i];
-      if (a.fromId != b.fromId || a.toId != b.toId || a.amount != b.amount) {
-        return false;
-      }
+  // 建議的順序可能改變，同一對付款人與收款人才是同一筆建議。
+  Map<(String, String), int> get suggestedAmounts {
+    final amounts = <(String, String), int>{};
+    for (final t in transfers) {
+      final pair = (t.fromId, t.toId);
+      amounts[pair] = (amounts[pair] ?? 0) + t.amount;
     }
-    return true;
+    return amounts;
+  }
+
+  bool hasSameSettlement(QuickMeal other) {
+    final before = suggestedAmounts, after = other.suggestedAmounts;
+    return before.length == after.length &&
+        before.entries.every((e) => after[e.key] == e.value);
   }
 
   // 個人記帳是獨立操作。核對聚餐本身時比較同一份出席、分攤與現金明細。
   bool sameContents(QuickMeal other) =>
       id == other.id &&
-      total == other.total &&
+      title == other.title &&
+      mealDate == other.mealDate &&
       createdAt.isAtSameMomentAs(other.createdAt) &&
-      people.length == other.people.length &&
+      _matchesCash(other) &&
       people.keys.every(
         (id) =>
-            people[id] == other.people[id] &&
-            shares[id] == other.shares[id] &&
-            payments[id] == other.payments[id] &&
-            changeReceived[id] == other.changeReceived[id],
+            people[id] == other.people[id] && shares[id] == other.shares[id],
       );
 
   void verifyRetry(QuickMeal other) {

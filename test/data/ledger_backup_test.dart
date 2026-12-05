@@ -205,11 +205,53 @@ void main() {
     expect(meal.netPaidBy(quickMealSelfId), -change);
   });
 
+  test('格式 4 僅增加日期及名稱，不輸出首次儲存時間，日期和欄位仍嚴格驗證', () async {
+    final source = fixture();
+    final old = source.quickMeals.single;
+    final updated = old
+        .edited(
+          total: old.total,
+          people: old.people,
+          payments: old.payments,
+          changeReceived: old.changeReceived,
+          mealDate: DateTime(2024, 2, 29),
+          title: '午餐',
+        )
+        .firstSavedNow();
+    final latest = LedgerBackup.fromData(
+      AppData(
+        defaultName: '我',
+        groups: source.groups,
+        friends: source.friends,
+        quickMeals: [updated],
+      ),
+      date,
+    );
+    final document = jsonDecode(utf8.decode(await latest.encode()));
+    expect(document['version'], 4);
+    final row = document['data']['quickMeals'][0] as Map;
+    expect(row['mealDate'], '2024-02-29');
+    expect(row['title'], '午餐');
+    expect(row.containsKey('savedAt'), isFalse);
+    for (final edit in <void Function(Map<String, dynamic>)>[
+      (d) => d['version'] = 3,
+      (d) => d['data']['quickMeals'][0]['mealDate'] = '2023-02-29',
+      (d) => d['data']['quickMeals'][0]['mealDate'] = '2024-02-29T16:00:00Z',
+      (d) => d['data']['quickMeals'][0]['savedAt'] = '2024-02-29',
+      (d) => d['data']['quickMeals'][0].remove('title'),
+    ]) {
+      await expectLater(
+        LedgerBackup.decode(await editDocument(latest.encode(), edit)),
+        throwsFormatException,
+      );
+    }
+  });
+
   test('損毀的 UTF-8、摘要、沒有支援的版本及錯誤資料型別會被拒絕', () async {
     await expectLater(LedgerBackup.decode([255, 32]), throwsFormatException);
     for (final (key, value) in [
       ('sha256', 'bad'),
-      ('version', 4),
+      ('version', 5),
       ('version', 1.0),
       ('format', ''),
     ]) {

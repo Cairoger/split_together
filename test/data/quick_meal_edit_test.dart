@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:split_together/data/ledger_backup.dart';
 import 'package:split_together/data/memory_repository.dart';
 import 'package:split_together/data/repository.dart';
+import 'package:split_together/data/schema.dart';
 import 'package:split_together/data/sqlite_repository.dart';
 import 'package:split_together/domain.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -52,6 +53,172 @@ void main() {
       tearDown(() async {
         await repo.close();
         if (sqlite) await directory.delete(recursive: true);
+      });
+
+      test('補記 11/30 只移動記帳月份，保留建立時間、尾差、結算和原 ID，改名與清除不影響分享', () async {
+        final day = DateTime(2026, 12, 1);
+        final november = DateTime(2026, 11, 30);
+        final original = await recorded(
+          repo,
+          QuickMeal(
+            id: 'meal',
+            createdAt: day,
+            mealDate: day,
+            total: 219600,
+            people: four,
+            payments: {self: 60000, guest1: 160000},
+            changeReceived: {guest1: 400},
+          ),
+        );
+        QuickMeal change(QuickMeal meal, String title) => meal.edited(
+          total: meal.total,
+          people: meal.people,
+          payments: meal.payments,
+          changeReceived: meal.changeReceived,
+          mealDate: november,
+          title: title,
+        );
+        final named = change(original, '  火鍋  ');
+        await repo.updateQuickMeal(original, named);
+        if (sqlite) {
+          await repo.close();
+          repo = open('source.db');
+        }
+        final data = await repo.load();
+        final saved = data.quickMeals.single;
+        expect(saved.id, original.id);
+        expect(saved.createdAt, original.createdAt);
+        expect(saved.savedAt, original.savedAt);
+        expect(saved.mealDate, november);
+        expect(saved.displayTitle, '火鍋');
+        expect(saved.shares, original.shares);
+        expect(saved.hasSameSettlement(original), isTrue);
+        expect(saved.shareText, startsWith('2026/11/30'));
+        expect(saved.shareText, isNot(contains('火鍋')));
+        expect(data.personalExpenses(day, monthOnly: true).meals, isEmpty);
+        expect(data.personalExpenses(november).monthTotal, 54900);
+
+        final backup = await repo.createBackup(day);
+        final target = open('restored.db');
+        addTearDown(target.close);
+        await target.restoreBackup(
+          await LedgerBackup.decode(await backup.encode()),
+        );
+        final restored = (await target.load()).quickMeals.single;
+        expect(restored.sameContents(saved), isTrue);
+        expect(restored.savedAt, isNull);
+        expect(restored.recordedAsPersonalExpense, isTrue);
+
+        final renamed = change(saved, '晚餐');
+        await repo.updateQuickMeal(saved, renamed);
+        await expectLater(
+          repo.updateQuickMeal(saved, change(saved, '舊資料')),
+          throwsA(isA<QuickMealConflict>()),
+        );
+        await repo.updateQuickMeal(renamed, change(renamed, '  '));
+        final cleared = (await repo.load()).quickMeals.single;
+        expect(cleared.displayTitle, '快速聚餐');
+        expect(cleared.shareText, saved.shareText);
+        expect(cleared.recordedAsPersonalExpense, isTrue);
+      });
+
+      test('防重只採首次儲存時間與穩定 ID，不看姓名、順序、建立時間或用餐日；編輯與重試不刷新時間', () async {
+        final b = await repo.createFriend('同名');
+        final c = await repo.createFriend('同名');
+        final d = await repo.createFriend('朋友');
+        final created = DateTime.utc(2020);
+        await repo.saveQuickMeal(
+          QuickMeal(
+            id: 'other',
+            createdAt: DateTime.utc(2021),
+            total: 60000,
+            people: {self: '我', b: '同名'},
+            payerId: self,
+          ),
+        );
+        final original = QuickMeal(
+          id: 'original',
+          createdAt: created,
+          mealDate: DateTime(2019),
+          total: 219600,
+          people: {self: '我', b: '同名', c: '同名', d: '朋友'},
+          payments: {self: 60000, b: 160000},
+          changeReceived: {b: 400},
+        );
+        final before = DateTime.now().toUtc();
+        await repo.saveQuickMeal(original);
+        final saved = (await repo.load()).lastSavedMeal!;
+        final stamp = saved.savedAt!;
+        expect(stamp.isBefore(before), isFalse);
+        expect(saved.id, original.id);
+        await repo.saveQuickMeal(original);
+        await repo.updateQuickMeal(
+          original,
+          original.edited(
+            total: original.total,
+            people: original.people,
+            payments: original.payments,
+            changeReceived: original.changeReceived,
+            title: '聚餐',
+          ),
+        );
+        if (sqlite) {
+          await repo.close();
+          repo = open('source.db');
+        }
+        final data = await repo.load();
+        expect(data.quickMeals.first.id, 'other');
+        expect(data.lastSavedMeal!.savedAt, stamp);
+        QuickMeal draft({
+          String? receiver,
+          String? payer,
+          String? fourth,
+          int extra = 0,
+        }) => QuickMeal(
+          id: 'new',
+          createdAt: DateTime.utc(2030),
+          total: 219600 + extra,
+          people: {fourth ?? d: '改名', c: '同名', b: '同名', self: '我'},
+          payments: {payer ?? b: 160000 + extra, self: 60000},
+          changeReceived: {receiver ?? b: 400},
+        );
+        expect(data.recentDuplicate(draft(), now: stamp)?.id, original.id);
+        expect(
+          data
+              .recentDuplicate(
+                draft(),
+                now: stamp.add(const Duration(minutes: 5)),
+              )
+              ?.id,
+          original.id,
+        );
+        expect(
+          data.recentDuplicate(
+            draft(),
+            now: stamp.add(const Duration(minutes: 5, microseconds: 1)),
+          ),
+          isNull,
+        );
+        expect(
+          data.recentDuplicate(
+            draft(),
+            now: stamp.subtract(const Duration(seconds: 1)),
+          ),
+          isNull,
+        );
+        expect(data.recentDuplicate(original, now: stamp), isNull);
+        expect(data.recentDuplicate(draft(receiver: c), now: stamp), isNull);
+        expect(data.recentDuplicate(draft(payer: c), now: stamp), isNull);
+        expect(data.recentDuplicate(draft(extra: 1), now: stamp), isNull);
+        expect(
+          data.recentDuplicate(
+            draft(fourth: quickMealGuestId('new', 1)),
+            now: stamp,
+          ),
+          isNull,
+        );
+        final backup = await repo.createBackup(stamp);
+        expect(backup.data.recentDuplicate(draft(), now: stamp), isNull);
       });
 
       test('改領找零的人，保留封存朋友與原姓名；重開及備份往返仍是同一餐、同一份支出', () async {
@@ -231,6 +398,65 @@ void main() {
       });
     });
   }
+
+  test('SQLite v6 舊餐升級不回填日期或儲存時間，改名保留原本地日期及既有尾差', () async {
+    final directory = await Directory.systemTemp.createTemp('meal-v6-');
+    addTearDown(() => directory.delete(recursive: true));
+    final path = p.join(directory.path, 'ledger.db');
+    final old = await databaseFactoryFfi.openDatabase(
+      path,
+      options: OpenDatabaseOptions(
+        version: 6,
+        onCreate: (db, version) => migrateLedger(db, 0, version),
+        onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+      ),
+    );
+    await old.transaction((tx) async {
+      await tx.insert('quick_meals', {
+        'id': 'old',
+        'created_at': dinnerDate.microsecondsSinceEpoch,
+        'total_minor': 601,
+        'payer_id': self,
+        'recorded_as_personal_expense': 1,
+      });
+      for (final (id, share) in [
+        (self, 301),
+        (quickMealGuestId('old', 1), 300),
+      ]) {
+        await tx.insert('quick_meal_people', {
+          'meal_id': 'old',
+          'person_id': id,
+          'name': id == self ? '我' : '朋友',
+          'share_minor': share,
+          'paid_minor': id == self ? 601 : 0,
+        });
+      }
+    });
+    await old.close();
+    final repo = SqliteSplitRepository(factory: databaseFactoryFfi, path: path);
+    addTearDown(repo.close);
+    final original = (await repo.load()).lastSavedMeal!;
+    expect(original.savedAt, isNull);
+    expect(original.explicitMealDate, isNull);
+    expect(shortDate(original.mealDate), shortDate(dinnerDate));
+    await repo.updateQuickMeal(
+      original,
+      original.edited(
+        total: 601,
+        people: original.people,
+        payments: original.payments,
+        changeReceived: {},
+        mealDate: original.mealDate,
+        title: '舊餐',
+      ),
+    );
+    final saved = (await repo.load()).quickMeals.single;
+    expect(saved.savedAt, isNull);
+    expect(saved.explicitMealDate, isNull);
+    expect(saved.createdAt, dinnerDate);
+    expect(saved.selfShare, 301);
+    expect(saved.recordedAsPersonalExpense, isTrue);
+  });
 
   test('SQLite 編輯途中寫入失敗要回滾表頭、支出及所有人明細，同一草稿可重試', () async {
     final directory = await Directory.systemTemp.createTemp(

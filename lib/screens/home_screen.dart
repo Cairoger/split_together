@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -113,9 +114,12 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
             if (!data.hasSeenExampleResult)
-              const _ExampleEntry(
-                title: '用範例試一次',
-                subtitle: r'兩人平分 NT$600，不會留下紀錄',
+              const Card(
+                clipBehavior: Clip.antiAlias,
+                child: _ExampleEntry(
+                  title: '用範例試一次',
+                  subtitle: r'兩人平分 NT$600，不會留下紀錄',
+                ),
               ),
             Wrap(
               alignment: WrapAlignment.spaceBetween,
@@ -275,15 +279,12 @@ class _ExampleEntry extends StatelessWidget {
   final String subtitle;
 
   @override
-  Widget build(BuildContext context) => Card(
-    clipBehavior: Clip.antiAlias,
-    child: ListTile(
-      leading: const Icon(Icons.school_outlined),
-      title: Text(title),
-      subtitle: Text(subtitle),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => openPage<void>(context, const QuickMealExampleScreen()),
-    ),
+  Widget build(BuildContext context) => ListTile(
+    leading: const Icon(Icons.school_outlined),
+    title: Text(title),
+    subtitle: Text(subtitle),
+    trailing: const Icon(Icons.chevron_right),
+    onTap: () => openPage<void>(context, const QuickMealExampleScreen()),
   );
 }
 
@@ -446,7 +447,23 @@ class _SettingsState extends State<_Settings> {
             ],
           ),
         ),
-        const SectionTitle('個人設定'),
+        const SectionTitle('帳本與教學'),
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.file_present_outlined),
+                title: const Text('備份與還原'),
+                subtitle: const Text('匯出帳本檔案，或從備份檔還原'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => openPage<void>(context, const BackupScreen()),
+              ),
+              const Divider(height: 1, indent: 56),
+              const _ExampleEntry(title: '重看分帳教學', subtitle: '查看兩人平分的範例'),
+            ],
+          ),
+        ),
+        const SectionTitle('個人偏好'),
         Card(
           child: ListTile(
             leading: const Icon(Icons.person_outline),
@@ -461,7 +478,9 @@ class _SettingsState extends State<_Settings> {
             ),
           ),
         ),
-        const SectionTitle('外觀'),
+        const SizedBox(height: 12),
+        Text('外觀', style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 4),
         Wrap(
           spacing: 8,
           runSpacing: 4,
@@ -495,18 +514,6 @@ class _SettingsState extends State<_Settings> {
             );
           }).toList(),
         ),
-        const SectionTitle('帳本資料'),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.file_present_outlined),
-            title: const Text('備份與還原'),
-            subtitle: const Text('匯出帳本檔案，或從備份檔還原'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => openPage<void>(context, const BackupScreen()),
-          ),
-        ),
-        const SectionTitle('使用說明'),
-        const _ExampleEntry(title: '重看分帳教學', subtitle: '查看兩人平分的範例'),
         const SectionTitle('關於帳本'),
         const Card(
           child: Padding(
@@ -551,7 +558,40 @@ class _InstalledAppVersionState extends State<_InstalledAppVersion> {
       if (version.isEmpty) return const Text('$appName · 無法取得版本資訊');
       final build = snapshot.data!.buildNumber.trim();
       final suffix = build.isEmpty ? '' : '（組建 $build）';
-      return Text('$appName · 版本 $version$suffix');
+      final preview =
+          snapshot.data!.packageName == 'com.example.split_together.preview';
+      const source = String.fromEnvironment('PREVIEW_SOURCE');
+      final hasSource =
+          preview && RegExp(r'^[a-fA-F0-9]{12}$').hasMatch(source);
+      final lines = [
+        '$appName · 版本 $version$suffix',
+        if (preview) 'Preview 試用版',
+        if (hasSource) '來源 commit · $source',
+      ];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final line in lines) Text(line),
+          if (hasSource) const Text('來源代碼用來核對程式版本，同一份程式可以建置多個 APK。'),
+          TextButton.icon(
+            icon: const Icon(Icons.copy_outlined),
+            label: const Text('複製版本資訊'),
+            onPressed: () async {
+              final messenger = ScaffoldMessenger.of(context);
+              String message;
+              try {
+                await Clipboard.setData(ClipboardData(text: lines.join('\n')));
+                message = '已複製版本資訊。';
+              } catch (_) {
+                message = '無法複製版本資訊，請再試一次。';
+              }
+              if (context.mounted) {
+                messenger.showSnackBar(SnackBar(content: Text(message)));
+              }
+            },
+          ),
+        ],
+      );
     },
   );
 }

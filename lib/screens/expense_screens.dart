@@ -4,6 +4,7 @@ import '../data/repository.dart';
 import '../domain.dart';
 import '../state.dart';
 import '../ui.dart';
+import 'expense_additions.dart';
 import 'expense_split_controls.dart';
 
 const _methods = {
@@ -77,9 +78,10 @@ class ExpenseFormScreen extends StatefulWidget {
 
 class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   static const _categories = ['餐飲', '交通', '住宿', '購物', '娛樂', '其他'];
-  final _exactAmounts = <String, String>{};
+  final _exactAmounts = <String, TextEditingController>{};
   final _percentages = <String, int>{};
   final _portions = <String, int>{};
+  final _additions = <String, String>{};
   final _selected = <String>{};
   late final String _id;
   late final DateTime _createdAt;
@@ -90,7 +92,16 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   bool _initialized = false;
   bool _busy = false;
   bool _moreExpanded = false;
+  bool _methodsExpanded = false;
   String? _error;
+
+  @override
+  void dispose() {
+    for (final field in _exactAmounts.values) {
+      field.dispose();
+    }
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -111,6 +122,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     _note = old?.note ?? '';
     _date = old?.spentAt.toLocal() ?? DateTime.now();
     _method = old?.method ?? SplitMethod.equal;
+    _methodsExpanded = _method != SplitMethod.equal;
     _selected.addAll(
       old?.shares.keys ??
           group.members.where((m) => m.isActive).map((m) => m.id),
@@ -119,14 +131,19 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       switch (old.method) {
         case SplitMethod.exact:
           _exactAmounts.addAll(
-            old.shares.map((id, n) => MapEntry(id, Money.input(n))),
+            old.shares.map(
+              (id, n) =>
+                  MapEntry(id, TextEditingController(text: Money.input(n))),
+            ),
           );
         case SplitMethod.percent:
           _percentages.addAll(old.inputs);
         case SplitMethod.weight:
           _portions.addAll(old.inputs);
         case SplitMethod.equal:
-          break;
+          _additions.addAll(
+            old.inputs.map((id, n) => MapEntry(id, Money.input(n))),
+          );
       }
     }
   }
@@ -250,31 +267,27 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       },
       _ => const <String, int>{},
     };
+    final exact = _method == SplitMethod.exact
+        ? ExactAmounts(participants, _exactAmounts)
+        : null;
     Map<String, int> inputs = values;
     int? amount;
     Map<String, int>? shares;
     String? previewError;
     try {
       amount = Money.parse(_amount);
-      if (_method == SplitMethod.exact) {
-        if (participants.any(
-          (m) => (_exactAmounts[m.id] ?? '').trim().isEmpty,
-        )) {
-          throw const FormatException('請填寫每位參與者的分攤金額。');
-        }
-        inputs = {
-          for (final member in participants)
-            member.id: Money.parse(
-              _exactAmounts[member.id] ?? '',
-              allowZero: true,
-            ),
-        };
+      if (_method == SplitMethod.equal) {
+        inputs = ExpenseAdditions.amounts(participants, _additions);
       }
-      // 合計不足或超出的百分比由圖表說明，待調整後才顯示金額。
-      if (_method != SplitMethod.percent ||
-          _selected.isEmpty ||
-          values.values.fold(0, (a, b) => a + b) == 10000) {
-        shares = SplitService.divide(
+      if (exact != null) inputs = exact.amounts;
+      // 指定金額和百分比各自提示差額。未選人時仍交給原驗證提示選人。
+      final complete = switch (_method) {
+        SplitMethod.exact => exact!.isComplete(amount),
+        SplitMethod.percent => values.values.fold(0, (a, b) => a + b) == 10000,
+        _ => true,
+      };
+      if (_selected.isEmpty || complete) {
+        shares = SplitService.divideExpense(
           amount,
           _method,
           _selected.toList(),
@@ -284,6 +297,13 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     } on FormatException catch (e) {
       previewError = _amount.trim().isEmpty ? '請輸入消費金額。' : errorMessage(e);
     }
+    // 只有每個人的實際分攤完全相同，才能用一個金額取代逐人明細。
+    final equalAmounts = _method == SplitMethod.equal
+        ? shares?.values.toSet()
+        : null;
+    final commonShare = equalAmounts != null && equalAmounts.length == 1
+        ? equalAmounts.single
+        : null;
     return Scaffold(
       appBar: AppBar(title: Text(heading)),
       body: AbsorbPointer(
@@ -318,22 +338,50 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
               textInputAction: TextInputAction.done,
               onChanged: (v) => setState(() => _amount = v),
             ),
-            const SectionTitle('誰先付'),
+            const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               key: const ValueKey('expense-payer'),
               initialValue: _payer,
               isExpanded: true,
-              decoration: const InputDecoration(labelText: '付款人'),
+              isDense: false,
+              decoration: const InputDecoration(labelText: '誰先付'),
               items: [
                 for (final m in payers)
-                  DropdownMenuItem(
-                    value: m.id,
-                    child: Text(m.name, overflow: TextOverflow.ellipsis),
-                  ),
+                  DropdownMenuItem(value: m.id, child: Text(m.name)),
               ],
               onChanged: (v) => setState(() => _payer = v!),
             ),
             const SectionTitle('誰要分攤'),
+            if (!editing && _method == SplitMethod.equal)
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('已選 ${participants.length} 人'),
+                  TextButton(
+                    onPressed: participants.isEmpty
+                        ? null
+                        : () {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            setState(_selected.clear);
+                          },
+                    child: const Text('清空'),
+                  ),
+                  TextButton(
+                    onPressed: participants.length == members.length
+                        ? null
+                        : () {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            setState(() {
+                              _selected
+                                ..clear()
+                                ..addAll(members.map((m) => m.id));
+                            });
+                          },
+                    child: const Text('全選啟用成員'),
+                  ),
+                ],
+              ),
             Wrap(
               spacing: 8,
               runSpacing: 4,
@@ -341,7 +389,33 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                 for (final m in members)
                   FilterChip(
                     key: ValueKey('expense-member-${m.id}'),
-                    label: Text(m.name),
+                    // 讓姓名換行時的量測包含勾選圖示，避免第二次排版才縮窄而裁切。
+                    showCheckmark: false,
+                    padding: EdgeInsets.zero,
+                    labelPadding: EdgeInsets.zero,
+                    label: Builder(
+                      builder: (context) => DefaultTextStyle(
+                        style: DefaultTextStyle.of(context).style,
+                        child: Container(
+                          constraints: const BoxConstraints(minWidth: 48),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 7,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              if (_selected.contains(m.id)) ...[
+                                const Icon(Icons.check, size: 18),
+                                const SizedBox(width: 6),
+                              ],
+                              Flexible(child: Text(m.name)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                     selected: _selected.contains(m.id),
                     onSelected: (selected) {
                       FocusManager.instance.primaryFocus?.unfocus();
@@ -357,44 +431,93 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                   ),
               ],
             ),
-            const SectionTitle('分帳方式'),
+            const SizedBox(height: 12),
             Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 8,
-              runSpacing: 4,
               children: [
-                for (final entry in _methods.entries)
-                  ChoiceChip(
-                    key: ValueKey('expense-method-${entry.key.name}'),
-                    label: Text(entry.value),
-                    selected: _method == entry.key,
-                    onSelected: (_) {
-                      FocusManager.instance.primaryFocus?.unfocus();
-                      setState(() {
-                        _method = entry.key;
-                        _startPercentDraft();
-                      });
-                    },
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        '${_methods[_method]} · ${participants.length} 人',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    if (commonShare != null)
+                      LedgerAmount('每人 ${Money.format(commonShare)}'),
+                  ],
+                ),
+                TextButton.icon(
+                  key: const ValueKey('expense-method-toggle'),
+                  onPressed: () {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    setState(() => _methodsExpanded = !_methodsExpanded);
+                  },
+                  icon: Icon(
+                    _methodsExpanded ? Icons.expand_less : Icons.expand_more,
                   ),
+                  label: Text(_methodsExpanded ? '收起選項' : '變更方式'),
+                ),
               ],
             ),
-            ExpenseSplitControls(
-              key: ValueKey(_method),
-              method: _method,
-              members: participants,
-              amount: amount,
-              shares: shares,
-              values: values,
-              exactDrafts: _exactAmounts,
-              onValueChanged: _changeValue,
-              onResetPortions: () => setState(() {
-                for (final id in _selected) {
-                  _portions[id] = 1;
-                }
-              }),
-              onExactChanged: (id, value) =>
-                  setState(() => _exactAmounts[id] = value),
-              onSplitRemainder: _splitRemainder,
-            ),
+            if (_methodsExpanded)
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final entry in _methods.entries)
+                    ChoiceChip(
+                      key: ValueKey('expense-method-${entry.key.name}'),
+                      label: Text(entry.value),
+                      selected: _method == entry.key,
+                      onSelected: (_) {
+                        FocusManager.instance.primaryFocus?.unfocus();
+                        setState(() {
+                          _method = entry.key;
+                          _startPercentDraft();
+                        });
+                      },
+                    ),
+                ],
+              ),
+            if (_method == SplitMethod.equal)
+              ExpenseAdditions(
+                members: participants,
+                drafts: _additions,
+                shared: shares == null
+                    ? null
+                    : amount! - inputs.values.fold<int>(0, (sum, n) => sum + n),
+                onChange: (id, text) => setState(() {
+                  if (text == null) {
+                    _additions.remove(id);
+                  } else {
+                    _additions[id] = text;
+                  }
+                }),
+              ),
+            if (_method != SplitMethod.equal ||
+                (shares != null && commonShare == null))
+              ExpenseSplitControls(
+                key: ValueKey(_method),
+                method: _method,
+                members: participants,
+                amount: amount,
+                shares: shares,
+                values: values,
+                exact: exact,
+                onValueChanged: _changeValue,
+                onResetPortions: () => setState(() {
+                  for (final id in _selected) {
+                    _portions[id] = 1;
+                  }
+                }),
+                onExactChanged: () => setState(() {}),
+                onSplitRemainder: _splitRemainder,
+              ),
             if (previewError != null &&
                 (amount != null || _amount.trim().isEmpty))
               Padding(
@@ -412,9 +535,14 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             ExpansionTile(
               key: const ValueKey('expense-more'),
               initiallyExpanded: _moreExpanded,
-              onExpansionChanged: (expanded) => _moreExpanded = expanded,
+              onExpansionChanged: (expanded) =>
+                  setState(() => _moreExpanded = expanded),
               title: const Text('更多資料'),
-              subtitle: const Text('日期、分類及備註'),
+              subtitle: _moreExpanded
+                  ? null
+                  : Text(
+                      '${shortDate(_date)} · $_category · ${_note.trim().isEmpty ? '無備註' : '有備註'}',
+                    ),
               tilePadding: EdgeInsets.zero,
               childrenPadding: const EdgeInsets.only(bottom: 12),
               expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
@@ -494,9 +622,20 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
     final controller = AppScope.of(context);
     setState(() => _busy = true);
     try {
-      final message =
-          '確定刪除「${expense.title}」及這筆分攤？'
-          '${group.repayments.isEmpty ? '' : '既有還款紀錄會保留，餘額及結算建議將重新計算。'}';
+      final before = BalanceService.balances(group);
+      final after = BalanceService.balances(withoutExpense(group, expense.id));
+      String status(int n) =>
+          n == 0 ? '已結清' : '${n > 0 ? '應收' : '應付'} ${Money.format(n.abs())}';
+      final changes = [
+        for (final m in group.members)
+          if (before[m.id] != after[m.id])
+            '${m.isSelf ? '你' : m.name}　${status(before[m.id]!)} → ${status(after[m.id]!)}',
+      ];
+      final message = [
+        '確定刪除「${expense.title}」及這筆分攤？',
+        '既有還款紀錄會保留。以下是刪除前後的帳面餘額，不會實際退款或轉帳。',
+        if (changes.isEmpty) '所有人的餘額都不變。' else ...changes,
+      ].join('\n\n');
       if (!await confirmAction(context, '刪除消費', message, '刪除') || !mounted) {
         return;
       }
@@ -574,7 +713,10 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
                         ListTile(
                           title: Text(m.name),
                           subtitle: LedgerAmount(
-                            Money.format(expense.shares[m.id]!),
+                            expense.method == SplitMethod.equal &&
+                                    expense.inputs.containsKey(m.id)
+                                ? '${Money.format(expense.shares[m.id]!)}（含個人加點 ${Money.format(expense.inputs[m.id]!)}）'
+                                : Money.format(expense.shares[m.id]!),
                           ),
                         ),
                     ],

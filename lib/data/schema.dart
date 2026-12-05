@@ -2,7 +2,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../domain.dart';
 
-const ledgerSchemaVersion = 6;
+const ledgerSchemaVersion = 7;
 
 // sqflite runs version callbacks inside its opening transaction. Extend the
 // migration sequence here when adding a version, keeping existing records.
@@ -24,6 +24,11 @@ Future<void> migrateLedger(Database db, int oldVersion, int newVersion) async {
       'ALTER TABLE quick_meals ADD COLUMN recorded_as_personal_expense '
           'INTEGER NOT NULL DEFAULT 0 CHECK (recorded_as_personal_expense IN (0,1))',
     if (oldVersion < 6 && newVersion >= 6) ..._schemaV6,
+    if (oldVersion < 7 && newVersion >= 7) ...[
+      'ALTER TABLE quick_meals ADD COLUMN meal_date TEXT',
+      "ALTER TABLE quick_meals ADD COLUMN title TEXT NOT NULL DEFAULT ''",
+      'ALTER TABLE quick_meals ADD COLUMN saved_at INTEGER',
+    ],
   ]) {
     batch.execute(statement);
   }

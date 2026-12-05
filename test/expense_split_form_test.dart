@@ -58,8 +58,13 @@ Future<void> _newExpense(WidgetTester tester, [String amount = '1200']) async {
   await _enter(tester, _key('expense-title'), '午餐');
 }
 
-Future<void> _mode(WidgetTester tester, String name) =>
-    _tap(tester, _key('expense-method-$name'));
+Future<void> _mode(WidgetTester tester, String name) async {
+  await _show(tester, _key('expense-method-toggle'));
+  if (find.text('變更方式').evaluate().isNotEmpty) {
+    await _tap(tester, find.text('變更方式'));
+  }
+  await _tap(tester, _key('expense-method-$name'));
+}
 
 Future<void> _precise(WidgetTester tester, String control, String value) async {
   await _tap(tester, _key(control));
@@ -103,6 +108,258 @@ Future<void> _openSaved(WidgetTester tester, String title) async {
 }
 
 void main() {
+  testWidgets('指定金額只在一人未填且合法時補足，代填後可編輯，超額或錯誤不代填', (t) async {
+    final repo = MemorySplitRepository();
+    await repo.createGroup('週末', '聚餐', ['小安', '小林']);
+    final g = (await repo.load()).groups.single;
+    final a = g.self.id,
+        b = g.members.firstWhere((m) => m.name == '小安').id,
+        c = g.members.firstWhere((m) => m.name == '小林').id;
+    await _launch(t, repo, size: const Size(320, 540), scale: 1.6);
+    await _newExpense(t, '600');
+    await _mode(t, 'exact');
+    final first = _key('split-exact-$a'),
+        second = _key('split-exact-$b'),
+        last = _key('split-exact-$c');
+    final fill = _key('exact-fill');
+    await _enter(t, first, '280');
+    expect(fill, findsNothing);
+    await _enter(t, second, '17.001');
+    expect(fill, findsNothing);
+    expect(await _canSave(t), isFalse);
+    await _enter(t, second, '170');
+    await _show(t, fill);
+    expect(find.textContaining(r'已填合計 NT$450 · 還差 NT$150'), findsOneWidget);
+    expect(find.text(r'幫小林填入 NT$150'), findsOneWidget);
+    expect(await _canSave(t), isFalse);
+    await _tap(t, fill);
+    await _show(t, last);
+    expect(t.widget<TextFormField>(last).controller!.text, '150');
+    expect(await _canSave(t), isTrue);
+    await _enter(t, last, '170');
+    await _show(t, find.textContaining(r'超出 NT$20'));
+    expect(fill, findsNothing);
+    expect(await _canSave(t), isFalse);
+    await _enter(t, last, '');
+    await _enter(t, second, '340');
+    await _show(t, find.textContaining(r'超出 NT$20'));
+    expect(fill, findsNothing);
+    await _enter(t, second, '320');
+    expect(await _canSave(t), isFalse);
+    await _tap(t, find.text(r'幫小林填入 NT$0'));
+    expect(await _canSave(t), isTrue);
+    await _show(t, last);
+    expect(t.widget<TextFormField>(last).controller!.text, '0');
+    await _enter(t, second, '170');
+    expect(fill, findsNothing);
+    expect(await _canSave(t), isFalse);
+    await _enter(t, last, '150');
+    await _tap(t, _key('expense-save'));
+    final saved = (await repo.load()).groups.single.expenses.single;
+    expect(saved.shares, {a: 28000, b: 17000, c: 15000});
+    await _openSaved(t, '午餐');
+    await _enter(t, last, '');
+    await _tap(t, fill);
+    await _expectShare(t, c, 15000);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('新建平分可清空或全選啟用成員，兩位乘客平分，未搭車的付款人獨立', (t) async {
+    final repo = MemorySplitRepository();
+    final id = await repo.createGroup('週末', '聚餐', [
+      '小安',
+      '小林',
+      '甲',
+      '乙',
+      '丙',
+      '丁',
+      '戊',
+      '已離開',
+    ]);
+    final g = (await repo.load()).groups.single;
+    String member(String name) =>
+        g.members.singleWhere((m) => m.name == name).id;
+    await repo.deactivateMember(id, member('已離開'));
+    await _launch(t, repo, size: const Size(320, 540), scale: 1.6);
+    await _newExpense(t, '480');
+    await _show(t, find.text('已選 8 人'));
+    expect(_key('expense-member-${member('已離開')}'), findsNothing);
+    await _tap(t, find.text('清空'));
+    expect(await _canSave(t), isFalse);
+    await _tap(t, find.text('全選啟用成員'));
+    expect(find.text('已選 8 人'), findsOneWidget);
+    await _tap(t, find.text('清空'));
+    final a = member('小安'), b = member('小林');
+    await _tap(t, _key('expense-member-$a'));
+    await _tap(t, _key('expense-member-$b'));
+    await _show(t, find.text('已選 2 人'));
+    await _show(t, find.text(r'每人 NT$240'));
+    await _mode(t, 'weight');
+    await _show(t, find.text('誰要分攤'));
+    expect(find.text('全選啟用成員'), findsNothing);
+    await _mode(t, 'equal');
+    await _tap(t, _key('expense-save'));
+    final data = (await repo.load()).groups.single;
+    expect(data.expenses.single.payerId, g.self.id);
+    expect(data.expenses.single.shares, {a: 24000, b: 24000});
+    expect(BalanceService.balances(data), {
+      for (final m in g.members)
+        m.id: m.isSelf
+            ? 48000
+            : [a, b].contains(m.id)
+            ? -24000
+            : 0,
+    });
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('編輯平分舊帳只改備註，保留停用的付款人與分攤者及原尾差', (t) async {
+    final repo = MemorySplitRepository();
+    final id = await repo.createGroup('週末', '聚餐', ['小安', '小林']);
+    final g = (await repo.load()).groups.single;
+    final payer = g.members.firstWhere((m) => m.name == '小安').id;
+    final passenger = g.members.firstWhere((m) => m.name == '小林').id;
+    final time = DateTime.utc(2025);
+    final shares = SplitService.divide(48001, SplitMethod.equal, [
+      g.self.id,
+      passenger,
+    ], const {});
+    await repo.saveExpense(
+      id,
+      Expense(
+        id: 'old',
+        title: '車資',
+        amount: 48001,
+        payerId: payer,
+        method: SplitMethod.equal,
+        category: '交通',
+        spentAt: time,
+        note: '原備註',
+        createdAt: time,
+        updatedAt: time,
+        shares: shares,
+        inputs: const {},
+      ),
+    );
+    for (final part in shares.entries) {
+      await repo.addRepayment(
+        id,
+        Repayment(
+          id: part.key,
+          fromId: part.key,
+          toId: payer,
+          amount: part.value,
+          paidAt: time,
+          note: '',
+          createdAt: time,
+        ),
+      );
+    }
+    await repo.deactivateMember(id, payer);
+    await repo.deactivateMember(id, passenger);
+    await _launch(t, repo);
+    await _openSaved(t, '車資');
+    await _show(t, find.text('誰要分攤'));
+    expect(find.text('全選啟用成員'), findsNothing);
+    expect(
+      t.widget<FilterChip>(_key('expense-member-$passenger')).selected,
+      isTrue,
+    );
+    await _tap(t, find.text('更多資料'));
+    await _enter(t, find.widgetWithText(TextField, '原備註'), '更正備註');
+    await _tap(t, _key('expense-save'));
+    final saved = (await repo.load()).groups.single.expenses.single;
+    expect(saved.note, '更正備註');
+    expect(saved.payerId, payer);
+    expect(saved.shares, shares);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('新消費先看平分摘要，尾差分列，變更方式才顯示四種選項', (tester) async {
+    final repo = MemorySplitRepository();
+    await repo.createGroup('週末', '聚餐', ['小安', '小林']);
+    final group = (await repo.load()).groups.single;
+    await _launch(tester, repo, size: const Size(320, 540), scale: 1.6);
+    await _newExpense(tester, '600');
+    await _show(tester, find.text('平分 · 3 人'));
+    expect(find.text(r'每人 NT$200'), findsOneWidget);
+    expect(_key('expense-method-weight'), findsNothing);
+    await _show(tester, find.text('${shortDate(DateTime.now())} · 餐飲 · 無備註'));
+    await _enter(tester, _key('expense-amount'), '1000');
+    final ids = group.members.map((m) => m.id).toList()..sort();
+    await _expectShare(tester, ids.first, 33334);
+    for (final id in ids.skip(1)) {
+      await _expectShare(tester, id, 33333);
+    }
+    expect(find.text(r'每人 NT$333.33'), findsNothing);
+    await _enter(tester, _key('expense-amount'), '600');
+    await _tap(tester, find.text('變更方式'));
+    for (final method in SplitMethod.values) {
+      await _show(tester, _key('expense-method-${method.name}'));
+    }
+    await _tap(tester, find.text('收起選項'));
+    await _tap(tester, _key('expense-save'));
+    final saved = (await repo.load()).groups.single.expenses.single;
+    expect(saved.method, SplitMethod.equal);
+    expect(saved.shares, {for (final id in ids) id: 20000});
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('舊份數直接展開，收起方式與更多資料後保留比例、日期、分類及備註', (tester) async {
+    final repo = MemorySplitRepository();
+    final id = await repo.createGroup('週末', '聚餐', ['小安', '小林']);
+    final g = (await repo.load()).groups.single;
+    final date = DateTime(2023, 4, 15, 12, 34).toUtc();
+    final inputs = {for (final m in g.members) m.id: m.isSelf ? 2 : 1};
+    final shares = {for (final m in g.members) m.id: m.isSelf ? 30000 : 15000};
+    await repo.saveExpense(
+      id,
+      Expense(
+        id: 'old',
+        title: '舊車票',
+        amount: 60000,
+        payerId: g.self.id,
+        method: SplitMethod.weight,
+        category: '交通',
+        spentAt: date,
+        note: '不應顯示的私人內容',
+        createdAt: date,
+        updatedAt: date,
+        shares: shares,
+        inputs: inputs,
+      ),
+    );
+    await _launch(tester, repo);
+    await _openSaved(tester, '舊車票');
+    await _show(tester, _key('expense-method-weight'));
+    expect(
+      tester.widget<ChoiceChip>(_key('expense-method-weight')).selected,
+      isTrue,
+    );
+    expect(find.text('按份數分 · 3 人'), findsOneWidget);
+    await _tap(tester, find.text('收起選項'));
+    for (final entry in shares.entries) {
+      await _expectShare(tester, entry.key, entry.value);
+    }
+    await _tap(tester, find.text('變更方式'));
+    const summary = '2023/04/15 · 交通 · 有備註';
+    await _show(tester, find.text(summary));
+    expect(find.textContaining('私人內容'), findsNothing);
+    await _tap(tester, find.text('更多資料'));
+    await _show(tester, find.widgetWithText(TextField, '不應顯示的私人內容'));
+    await _tap(tester, find.text('更多資料'));
+    expect(find.text(summary), findsOneWidget);
+    expect(find.textContaining('私人內容'), findsNothing);
+    await _tap(tester, _key('expense-save'));
+    final saved = (await repo.load()).groups.single.expenses.single;
+    expect(saved.method, SplitMethod.weight);
+    expect(saved.inputs, inputs);
+    expect(saved.shares, shares);
+    expect(saved.spentAt, date);
+    expect(saved.category, '交通');
+    expect(saved.note, '不應顯示的私人內容');
+  });
+
   testWidgets('新增與編輯可一鍵重設勾選者的份數，未勾選者保留原草稿', (tester) async {
     final repo = MemorySplitRepository();
     await repo.createGroup('週末', '聚餐', ['小安', '小林', '小晴']);
@@ -174,6 +431,15 @@ void main() {
 
     await _mode(tester, 'weight');
     final friend = group.members.singleWhere((m) => m.name == friendName);
+    final chip = _key('expense-member-${friend.id}');
+    await _show(tester, chip);
+    final name = tester.renderObject<RenderBox>(
+      find.descendant(of: chip, matching: find.text(friendName)),
+    );
+    expect(
+      name.size.height,
+      greaterThanOrEqualTo(name.getMaxIntrinsicHeight(name.size.width) - 1),
+    );
     final add = _key('weight-plus-${friend.id}');
     await _show(tester, add);
     expect(tester.getSize(add).shortestSide, greaterThanOrEqualTo(48));
@@ -190,14 +456,21 @@ void main() {
     await _show(tester, memberMenu);
     expect(tester.getSize(memberMenu).shortestSide, greaterThanOrEqualTo(48));
     await _tap(tester, find.byType(BackButton));
-    await _tap(tester, find.text('智慧結算'));
-    final direction = find.text('$friendName → 我');
+    await _tap(tester, find.text('查看還款建議'));
+    final direction = find.textContaining('$friendName → 你｜');
     await _show(tester, direction);
-    expect(find.bySemanticsLabel(RegExp('$friendName應付給我')), findsOneWidget);
-    await _tap(tester, direction);
+    expect(find.bySemanticsLabel(RegExp('$friendName應付給你')), findsOneWidget);
+    await _tap(
+      tester,
+      find.descendant(
+        of: find.ancestor(of: direction, matching: find.byType(Card)),
+        matching: find.text('登記已付款'),
+      ),
+    );
     expect(find.text('記錄還款'), findsOneWidget);
+    expect(tester.getSize(find.text(friendName)).height, greaterThan(48));
     await _tap(tester, find.byType(BackButton));
-    expect(find.text('智慧結算'), findsOneWidget);
+    expect(find.text('建議怎麼轉帳'), findsOneWidget);
     expect((await repo.load()).groups.single.repayments, isEmpty);
     expect(tester.takeException(), isNull);
   });
@@ -253,6 +526,8 @@ void main() {
     final self = group.self.id;
     await _launch(tester, repo, size: const Size(320, 640), scale: 1.8);
     await _newExpense(tester);
+    await _tap(tester, find.text('變更方式'));
+    await _show(tester, _key('expense-method-equal'));
     expect(
       tester.widget<ChoiceChip>(_key('expense-method-equal')).selected,
       isTrue,

@@ -22,6 +22,51 @@ QuickMeal dinner(
 }
 
 void main() {
+  testWidgets('補登上月餐費在用餐月份顯示名稱和本人份額，改日期沿用同一筆記帳', (t) async {
+    final repo = MemorySplitRepository();
+    final today = DateTime.now();
+    final previous = DateTime(today.year, today.month, 0);
+    const id = 'late';
+    final meal = QuickMeal(
+      id: id,
+      createdAt: today,
+      total: 219600,
+      payerId: quickMealSelfId,
+      people: {
+        quickMealSelfId: '我',
+        for (var n = 1; n <= 3; n++) quickMealGuestId(id, n): '朋友$n',
+      },
+    );
+    await repo.saveQuickMeal(meal);
+    await repo.setQuickMealPersonalExpense(id, true);
+    final original = (await repo.load()).quickMeals.single;
+    await repo.updateQuickMeal(
+      original,
+      original.edited(
+        mealDate: previous,
+        title: '月底火鍋',
+        total: original.total,
+        people: original.people,
+        payments: original.payments,
+        changeReceived: original.changeReceived,
+      ),
+    );
+    final updated = (await repo.load()).quickMeals.single;
+    expect(updated.hasSameSettlement(original), isTrue);
+    expect(updated.shareText, contains(shortDate(previous)));
+    expect(updated.shareText, isNot(contains('月底火鍋')));
+    await t.pumpWidget(SplitTogetherApp(repository: repo));
+    await t.pumpAndSettle();
+    await t.tap(find.text('我的支出'));
+    await t.pumpAndSettle();
+    expect(find.text(r'NT$0'), findsOneWidget);
+    await t.tap(find.byTooltip('上個月'));
+    await t.pumpAndSettle();
+    expect(find.text('月底火鍋'), findsOneWidget);
+    expect(find.text('${shortDate(previous)} · 餐飲'), findsOneWidget);
+    expect(find.text(r'NT$549'), findsNWidgets(2));
+  });
+
   test('以聚餐當地日期歸入月份，跨年、月底最後一分與下月第一筆皆落在正確月份', () async {
     final repo = MemorySplitRepository();
     final dec = dinner(
@@ -145,6 +190,62 @@ void main() {
     expect((await repo.load()).quickMeals, hasLength(2));
   });
 
+  testWidgets('已有聚餐可由空支出回原餐記帳，換到空月份可切回有餐費的月份', (tester) async {
+    final repo = MemorySplitRepository();
+    final now = DateTime.now();
+    const id = 'four';
+    await repo.saveQuickMeal(
+      QuickMeal(
+        id: id,
+        createdAt: now,
+        total: 219600,
+        payerId: quickMealSelfId,
+        people: {
+          quickMealSelfId: '我',
+          for (var n = 1; n <= 3; n++) quickMealGuestId(id, n): '朋友$n',
+        },
+      ),
+    );
+    await tester.pumpWidget(SplitTogetherApp(repository: repo));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder target) async {
+      if (target.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(
+          target,
+          150,
+          scrollable: find
+              .descendant(
+                of: find.byType(ListView).first,
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+      }
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('我的支出'));
+    expect(find.text(r'NT$0'), findsOneWidget);
+    expect(find.text('開始聚餐分帳'), findsNothing);
+    await tap(find.text('查看聚餐紀錄'));
+    await tap(find.byKey(const ValueKey('meal-history-four')));
+    expect((await repo.load()).personalExpenses(now).monthTotal, 0);
+    await tap(find.text('記入我的支出'));
+    for (var n = 0; n < 2; n++) {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+    expect(find.text(r'NT$549'), findsNWidgets(2));
+    await tap(find.byTooltip('上個月'));
+    expect(find.text('開始聚餐分帳'), findsNothing);
+    await tap(find.text('切換到 ${now.year} 年 ${now.month} 月'));
+    expect(find.text(r'NT$549'), findsNWidgets(2));
+    expect((await repo.load()).quickMeals, hasLength(1));
+  });
+
   test('十一月與十二月的清單與總額使用同一個月份，忽略未記帳與找零', () async {
     final repo = MemorySplitRepository();
     final nov = dinner('nov', DateTime(2026, 11, 30), 60000);
@@ -244,10 +345,16 @@ void main() {
     await tester.tap(find.text('回到本月'));
     await tester.pumpAndSettle();
     expect(find.text('${DateTime.now().month} 月我的餐費'), findsOneWidget);
-    final hint = find.text('在聚餐結果點『記入我的支出』，就會出現在這裡');
+    final hint = find.textContaining('在結果頁點「記入我的支出」');
     await tester.ensureVisible(hint);
     await tester.pumpAndSettle();
     expect(hint, findsOneWidget);
+    final start = find.text('開始聚餐分帳');
+    await tester.ensureVisible(start);
+    await tester.pumpAndSettle();
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('meal-amount')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

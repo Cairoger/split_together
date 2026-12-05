@@ -56,6 +56,7 @@ abstract interface class SplitRepository {
   Future<void> saveExpense(String groupId, Expense expense);
   Future<void> deleteExpense(String groupId, String expenseId);
   Future<void> addRepayment(String groupId, Repayment repayment);
+  Future<void> correctRepayment(String groupId, Repayment original, int amount);
   Future<void> deleteRepayment(String groupId, String repaymentId);
   Future<void> close();
 }
@@ -113,13 +114,15 @@ abstract class LedgerRepository implements SplitRepository {
     if (saved == null) throw const FormatException('找不到這筆聚餐紀錄');
     if (original.id != updated.id ||
         !original.createdAt.isAtSameMomentAs(updated.createdAt)) {
-      throw const FormatException('無法更改聚餐的編號或日期');
+      throw const FormatException('無法更改聚餐的編號或建立時間');
     }
     if (saved.sameContents(updated)) return saved;
     if (!saved.sameContents(original)) {
       throw const QuickMealConflict();
     }
     final next = saved.edited(
+      mealDate: updated.mealDate,
+      title: updated.title,
       total: updated.total,
       people: updated.people,
       payments: updated.payments,
@@ -343,7 +346,7 @@ abstract class LedgerRepository implements SplitRepository {
         throw const FormatException('請選擇有效的參與者');
       }
     }
-    final shares = SplitService.divide(
+    final shares = SplitService.divideExpense(
       expense.amount,
       expense.method,
       expense.shares.keys.toList(),
@@ -364,9 +367,7 @@ abstract class LedgerRepository implements SplitRepository {
       createdAt: previous?.createdAt ?? expense.createdAt.toUtc(),
       updatedAt: DateTime.now().toUtc(),
       shares: Map.unmodifiable(shares),
-      inputs: expense.method == SplitMethod.equal
-          ? const {}
-          : Map.unmodifiable(expense.inputs),
+      inputs: Map.unmodifiable(expense.inputs),
     );
     return _updated(
       g,
@@ -377,15 +378,7 @@ abstract class LedgerRepository implements SplitRepository {
 
   @override
   Future<void> deleteExpense(String groupId, String expenseId) =>
-      _edit(groupId, (g) {
-        if (!g.expenses.any((e) => e.id == expenseId)) {
-          throw const FormatException('找不到這筆消費');
-        }
-        return _updated(
-          g,
-          expenses: g.expenses.where((e) => e.id != expenseId).toList(),
-        );
-      });
+      _edit(groupId, (g) => withoutExpense(g, expenseId));
 
   @override
   Future<void> addRepayment(String groupId, Repayment repayment) =>
@@ -394,24 +387,36 @@ abstract class LedgerRepository implements SplitRepository {
         if (g.repayments.any((r) => r.id == repayment.id)) {
           throw const FormatException('這筆還款已經記錄');
         }
-        _member(g, repayment.fromId);
-        _member(g, repayment.toId);
-        final balances = BalanceService.balances(g);
-        if (repayment.fromId == repayment.toId ||
-            balances[repayment.fromId]! >= 0 ||
-            balances[repayment.toId]! <= 0) {
-          throw const FormatException('請選擇仍有應付及應收餘額的不同成員');
-        }
-        if (repayment.amount <= 0 ||
-            repayment.amount > Money.maxMinor ||
-            repayment.amount > -balances[repayment.fromId]! ||
-            repayment.amount > balances[repayment.toId]!) {
-          throw const FormatException('還款金額必須大於零且在可結算金額與單筆上限內');
-        }
+        _validateRepaymentAmount(repayment.amount, _repaymentLimit(g, repayment));
         return _updated(
           g,
           repayments: [repayment, ...g.repayments]
             ..sort((a, b) => b.paidAt.compareTo(a.paidAt)),
+        );
+      });
+
+  @override
+  Future<void> correctRepayment(String groupId, Repayment original, int amount) =>
+      _edit(groupId, (g) {
+        // 在寫入交易內重新確認最新一筆、原值與可更正上限。
+        _validateRepaymentAmount(amount, repaymentCorrectionLimit(g, original));
+        return _updated(
+          g,
+          repayments: [
+            for (final r in g.repayments)
+              if (r.id != original.id)
+                r
+              else
+                Repayment(
+                  id: r.id,
+                  fromId: r.fromId,
+                  toId: r.toId,
+                  amount: amount,
+                  paidAt: r.paidAt,
+                  note: r.note,
+                  createdAt: r.createdAt,
+                ),
+          ],
         );
       });
 
@@ -426,6 +431,57 @@ abstract class LedgerRepository implements SplitRepository {
           repayments: g.repayments.where((r) => r.id != repaymentId).toList(),
         );
       });
+}
+
+// 付款日期可回填。建立時間相同時依 ID 升冪，與 SQLite 的同時紀錄順序一致。
+Repayment? latestRepayment(Ledger group) {
+  Repayment? latest;
+  for (final r in group.repayments) {
+    if (latest == null ||
+        r.createdAt.isAfter(latest.createdAt) ||
+        (r.createdAt.isAtSameMomentAs(latest.createdAt) &&
+            r.id.compareTo(latest.id) < 0)) {
+      latest = r;
+    }
+  }
+  return latest;
+}
+
+int _repaymentLimit(Ledger group, Repayment payment) {
+  _member(group, payment.fromId);
+  _member(group, payment.toId);
+  final balances = BalanceService.balances(group);
+  final owed = -balances[payment.fromId]!;
+  final due = balances[payment.toId]!;
+  if (payment.fromId == payment.toId || owed <= 0 || due <= 0) {
+    throw const FormatException('請選擇仍有應付及應收餘額的不同成員');
+  }
+  return min(Money.maxMinor, min(owed, due));
+}
+
+void _validateRepaymentAmount(int amount, int limit) {
+  if (amount <= 0 || amount > limit) {
+    throw const FormatException('還款金額必須大於零且在可結算金額與單筆上限內');
+  }
+}
+
+int repaymentCorrectionLimit(Ledger group, Repayment original) {
+  final latest = latestRepayment(group);
+  if (latest == null ||
+      latest.id != original.id ||
+      latest.amount != original.amount ||
+      latest.fromId != original.fromId ||
+      latest.toId != original.toId ||
+      !latest.createdAt.isAtSameMomentAs(original.createdAt) ||
+      !latest.paidAt.isAtSameMomentAs(original.paidAt) ||
+      latest.note != original.note) {
+    throw const FormatException('還款紀錄已有更新。請重新查看最後登記的一筆。');
+  }
+  final without = _updated(
+    group,
+    repayments: group.repayments.where((r) => r.id != latest.id).toList(),
+  );
+  return _repaymentLimit(without, latest);
 }
 
 void _checkLink(Ledger group, String? friendId, {String? except}) {
@@ -459,6 +515,14 @@ String _uniqueName(Ledger g, String input, {String? except}) {
     throw const FormatException('同一群組的成員名稱不可重複');
   }
   return name;
+}
+
+// 預覽與確認刪除共用相同的記憶體變更，實際寫入仍經過 _edit 的檢查。
+Ledger withoutExpense(Ledger group, String expenseId) {
+  if (!group.expenses.any((e) => e.id == expenseId)) {
+    throw const FormatException('找不到這筆消費');
+  }
+  return _updated(group, expenses: group.expenses.where((e) => e.id != expenseId).toList());
 }
 
 Ledger _updated(

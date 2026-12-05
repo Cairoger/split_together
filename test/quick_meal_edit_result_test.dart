@@ -94,6 +94,12 @@ void main() {
     await tap(t, find.text('編輯這餐'));
     await tap(t, key('meal-change-$b'));
     await tap(t, key('meal-change-$self'));
+    await tap(t, key('meal-save'));
+    expect(find.text(r'你應收 NT$51 → NT$47'), findsOneWidget);
+    expect(find.text(r'你的餐費仍是 NT$549'), findsOneWidget);
+    expect(find.text(r'小柏拿找零 NT$4 → NT$0'), findsOneWidget);
+    await tap(t, find.text('返回修改'));
+    expect((await repo.load()).quickMeals.single.changeReceived, {b: 400});
     await submit(t);
 
     expect(find.text(reminder), findsOneWidget);
@@ -108,6 +114,7 @@ void main() {
     expect(latest.recordedAsPersonalExpense, isTrue);
     expect(data.personalExpenses(original.createdAt).monthTotal, 54900);
     await tap(t, find.text('分享分帳清單'));
+    await tap(t, find.text('開啟系統分享'));
     await tap(t, find.text('複製清單'));
     expect(shared.single, latest.shareText);
     expect(copied.single, latest.shareText);
@@ -198,7 +205,7 @@ void main() {
     await launch(t, repo);
     await tap(t, key('meal-history-bank'));
     await tap(t, key('meal-bank-copy-account'));
-    expect(find.text('已複製收款帳號'), findsOneWidget);
+    expect(find.text('已複製原付款人的收款帳號。'), findsOneWidget);
     await tap(t, find.text('編輯這餐'));
     await tap(t, key('meal-payer-$oldPayer'));
     await tap(t, key('meal-payer-$newPayer'));
@@ -206,7 +213,7 @@ void main() {
     expect(find.text(r'你要轉給新付款人 NT$300'), findsOneWidget);
     expect(find.textContaining('末四碼 0002'), findsOneWidget);
     expect(find.textContaining('末四碼 0001'), findsNothing);
-    expect(find.text('已複製收款帳號'), findsNothing);
+    expect(find.text('已複製原付款人的收款帳號。'), findsNothing);
     await tap(t, key('meal-bank-copy-account'));
     expect(calls.map((c) => (c.method, c.arguments)), [
       ('copyAccount', oldAccount),

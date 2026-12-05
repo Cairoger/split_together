@@ -67,6 +67,26 @@ List<(String, String, int)> _transfers(Map<String, int> balances) => [
 ];
 
 void main() {
+  test('成員餘額四項來源與轉帳建議共用實際帳目', () {
+    final group = _ledger(
+      ['A', 'B', 'C'],
+      [
+        _expense('first', 'A', 90000, {'A': 30000, 'B': 30000, 'C': 30000}),
+        _expense('next', 'C', 150000, {'A': 50000, 'B': 50000, 'C': 50000}),
+      ],
+      repayments: [_payment('B', 'A', 20000), _payment('A', 'C', 5000)],
+    );
+    final details = BalanceService.breakdown(group);
+    final a = details['A']!;
+    expect(
+      [a.advanced, a.share, a.repaid, a.received, a.net],
+      [90000, 80000, 5000, 20000, -5000],
+    );
+    final balances = BalanceService.balances(group);
+    expect(balances, {'A': -5000, 'B': -60000, 'C': 65000});
+    expect(_transfers(balances), [('B', 'C', 60000), ('A', 'C', 5000)]);
+  });
+
   group('Money', () {
     test('T03 decimal strings and boundaries', () {
       expect(Money.parse('1200'), 120000);

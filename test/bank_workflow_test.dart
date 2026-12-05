@@ -78,7 +78,7 @@ void main() {
       calls.add(call);
       return switch (call.method) {
         'openApp' => true,
-        'copyAccount' => null,
+        'copyAccount' || 'copyTransferInfo' => null,
         _ => fail('Unexpected action ${call.method}'),
       };
     });
@@ -95,7 +95,7 @@ void main() {
     await tester.pumpAndSettle();
     await tapLabel(tester, '群組');
     await tapLabel(tester, '旅伴');
-    await tapLabel(tester, '智慧結算');
+    await tapLabel(tester, '查看還款建議');
     String? sharedList;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') {
@@ -108,13 +108,24 @@ void main() {
     );
     await tapLabel(tester, '複製還款清單');
     expect(sharedList, '旅伴｜建議還款清單\n我 → 小禾　NT\$450');
-    await tapLabel(tester, '我 → 小禾');
+    await tapLabel(tester, '登記已付款');
     expect(find.textContaining('末四碼 0012'), findsOneWidget);
     expect(find.textContaining(fixture), findsNothing);
-    await tapLabel(tester, '複製收款帳號');
+    final paid = find.byKey(const ValueKey('repayment-amount'));
+    await tester.ensureVisible(paid);
+    await tester.enterText(paid, '100');
+    await tester.pumpAndSettle();
+    final copy = find.text('複製小禾的轉帳資訊');
+    expect(tester.getTopLeft(paid).dy, lessThan(tester.getTopLeft(copy).dy));
+    await tapLabel(tester, '複製小禾的轉帳資訊');
+    expect(calls.last.method, 'copyTransferInfo');
+    expect(calls.last.arguments, '轉給小禾 NT\$100\n700 中華郵政 $fixture');
+    expect(find.text('已複製小禾的轉帳資訊，含收款帳號。'), findsOneWidget);
+    expect(find.textContaining(fixture), findsNothing);
+    await tapLabel(tester, '複製小禾的收款帳號');
     expect(calls.last.method, 'copyAccount');
     expect(calls.last.arguments, fixture);
-    await tapLabel(tester, '開啟銀行 App');
+    await tapLabel(tester, '開啟我的中國信託行動銀行 App');
     expect(calls.last.method, 'openApp');
     expect(calls.last.arguments, 'com.chinatrust.mobilebank');
     expect((await repo.load()).groups.single.repayments, isEmpty);

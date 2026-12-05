@@ -5,6 +5,33 @@ import 'package:material_ui/material_ui.dart';
 
 import '../domain.dart';
 
+// 只解析目前勾選的人。空白留給使用者決定是否補足，明確輸入的 0 是有效金額。
+class ExactAmounts {
+  ExactAmounts(List<Member> members, this.fields) {
+    for (final member in members) {
+      final field = fields.putIfAbsent(member.id, TextEditingController.new);
+      if (field.text.trim().isEmpty) {
+        missing.add(member);
+        continue;
+      }
+      try {
+        amounts[member.id] = Money.parse(field.text, allowZero: true);
+      } on FormatException catch (e) {
+        errors[member.id] = e.message;
+      }
+    }
+  }
+
+  final Map<String, TextEditingController> fields;
+  final amounts = <String, int>{};
+  final missing = <Member>[];
+  final errors = <String, String>{};
+  int get total => amounts.values.fold(0, (sum, value) => sum + value);
+
+  bool isComplete(int bill) =>
+      errors.isEmpty && missing.isEmpty && total == bill;
+}
+
 class ExpenseSplitControls extends StatefulWidget {
   const ExpenseSplitControls({
     super.key,
@@ -13,7 +40,7 @@ class ExpenseSplitControls extends StatefulWidget {
     required this.amount,
     required this.shares,
     required this.values,
-    required this.exactDrafts,
+    required this.exact,
     required this.onValueChanged,
     required this.onResetPortions,
     required this.onExactChanged,
@@ -25,10 +52,10 @@ class ExpenseSplitControls extends StatefulWidget {
   final int? amount;
   final Map<String, int>? shares;
   final Map<String, int> values;
-  final Map<String, String> exactDrafts;
+  final ExactAmounts? exact;
   final void Function(String, int) onValueChanged;
   final VoidCallback onResetPortions;
-  final void Function(String, String) onExactChanged;
+  final VoidCallback onExactChanged;
   final ValueChanged<String> onSplitRemainder;
 
   @override
@@ -132,6 +159,55 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
     );
   }
 
+  Widget _exactSummary(ExactAmounts draft) {
+    final bill = widget.amount;
+    final left = bill == null || draft.errors.isNotEmpty
+        ? null
+        : bill - draft.total;
+    final last = draft.missing.length == 1 ? draft.missing.single : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            draft.errors.isNotEmpty
+                ? '請先修正分攤金額，再核對合計。'
+                : [
+                    '已填合計 ${Money.format(draft.total)}',
+                    if (left != null && left < 0)
+                      '超出 ${Money.format(-left)}'
+                    else if (left != null && left > 0)
+                      '還差 ${Money.format(left)}'
+                    else if (left == 0)
+                      draft.missing.isEmpty ? '已分配完' : '金額已足',
+                    if (draft.missing.isNotEmpty && (left == null || left >= 0))
+                      '還有 ${draft.missing.length} 人未填，不用分攤可填 0',
+                  ].join(' · '),
+            style: TextStyle(
+              color: draft.errors.isNotEmpty || (left != null && left < 0)
+                  ? Theme.of(context).colorScheme.error
+                  : null,
+            ),
+          ),
+        ),
+        if (last != null && left != null && left >= 0)
+          OutlinedButton(
+            key: const ValueKey('exact-fill'),
+            onPressed: () {
+              final text = Money.input(left);
+              draft.fields[last.id]!.value = TextEditingValue(
+                text: text,
+                selection: TextSelection.collapsed(offset: text.length),
+              );
+              widget.onExactChanged();
+            },
+            child: Text('幫${last.name}填入 ${Money.format(left)}'),
+          ),
+      ],
+    );
+  }
+
   Widget _memberRow(Member member, Color? color, String? percentLabel) {
     final id = member.id;
     final shares = widget.shares;
@@ -186,16 +262,18 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
             const SizedBox(height: 6),
             TextFormField(
               key: ValueKey('split-exact-$id'),
-              initialValue: widget.exactDrafts[id] ?? '',
+              controller: widget.exact!.fields[id],
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
               decoration: InputDecoration(
                 labelText: '${member.name}的分攤金額',
+                errorText: widget.exact!.errors[id],
+                errorMaxLines: 4,
                 floatingLabelBehavior: FloatingLabelBehavior.always,
                 prefixText: r'NT$ ',
               ),
-              onChanged: (v) => widget.onExactChanged(id, v),
+              onChanged: (_) => widget.onExactChanged(),
             ),
           ],
           if (widget.method == SplitMethod.percent && _expanded == id) ...[
@@ -317,6 +395,7 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
                     : null,
               ),
             ],
+            if (widget.exact != null) _exactSummary(widget.exact!),
           ],
         ),
       ),

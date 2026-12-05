@@ -5,8 +5,11 @@ import '../data/repository.dart';
 import '../domain.dart';
 import '../state.dart';
 import '../ui.dart';
+import 'expense_screens.dart' show LedgerDateField;
+import 'friends_screen.dart' show confirmFriendName;
 import 'group_screens.dart' show editName;
 import 'quick_meal_result_screen.dart';
+import 'quick_meal_changes.dart';
 
 part 'quick_meal_cash.dart';
 
@@ -23,11 +26,17 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
   late final _draftId = widget.originalMeal?.id ?? newId();
   late final _createdAt =
       widget.originalMeal?.createdAt ?? DateTime.now().toUtc();
+  late final DateTime _initialDay =
+      widget.originalMeal?.mealDate ?? DateUtils.dateOnly(_createdAt.toLocal());
+  late DateTime _mealDay = _initialDay;
+  late final _title = TextEditingController(text: widget.originalMeal?.title);
   int _nextGuestNumber = 1;
   final _attendees = <String>{};
   final _guests = <String, String>{};
   final _amount = TextEditingController();
   final _billFocus = FocusNode();
+  final _friendSearch = TextEditingController();
+  bool _searchingFriends = false;
   final _paymentSummary = GlobalKey();
 
   void _showPaymentSummary() {
@@ -61,6 +70,8 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
 
   @override
   void dispose() {
+    _title.dispose();
+    _friendSearch.dispose();
     _billFocus.dispose();
     _amount.dispose();
     super.dispose();
@@ -223,6 +234,11 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       (p) => !attending.containsKey(p.key),
     );
     final regular = available.where((p) => savedPeople.containsKey(p.key));
+    final query = _friendSearch.text.trim().toLowerCase();
+    final candidates = regular.where(
+      (p) => p.key == quickMealSelfId || p.value.toLowerCase().contains(query),
+    );
+    final hasFriends = regular.any((p) => p.key != quickMealSelfId);
     final local = available.where((p) => !savedPeople.containsKey(p.key));
     final style = Theme.of(context).textTheme.titleSmall;
 
@@ -291,13 +307,62 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
             child: Text('已選 ${attending.length} 人', style: style),
           ),
           if (attending.isNotEmpty) names(attending.entries, selected: true),
-          if (regular.isNotEmpty) ...[
+          if (regular.isNotEmpty || _searchingFriends) ...[
             const SizedBox(height: 12),
-            Text(
-              regular.any((p) => p.key == quickMealSelfId) ? '自己與常用朋友' : '常用朋友',
-              style: style,
+            Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  regular.any((p) => p.key == quickMealSelfId)
+                      ? '自己與常用朋友'
+                      : '常用朋友',
+                  style: style,
+                ),
+                if (hasFriends || _searchingFriends)
+                  IconButton(
+                    tooltip: _searchingFriends ? '收合搜尋' : '搜尋常用朋友',
+                    icon: Icon(
+                      _searchingFriends ? Icons.expand_less : Icons.search,
+                    ),
+                    onPressed: _saving
+                        ? null
+                        : () => setState(() {
+                            _searchingFriends = !_searchingFriends;
+                            if (!_searchingFriends) _friendSearch.clear();
+                          }),
+                  ),
+              ],
             ),
-            names(regular, selected: false),
+            if (_searchingFriends) ...[
+              TextField(
+                key: const ValueKey('meal-friend-search'),
+                controller: _friendSearch,
+                readOnly: _saving,
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  labelText: '搜尋常用朋友',
+                  suffixIcon: _friendSearch.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: '清除搜尋',
+                          onPressed: _saving
+                              ? null
+                              : () => setState(_friendSearch.clear),
+                          icon: const Icon(Icons.close),
+                        ),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 8),
+              if (query.isNotEmpty &&
+                  !candidates.any((p) => p.key != quickMealSelfId))
+                Semantics(
+                  liveRegion: true,
+                  child: const Text('沒有符合的未選朋友，請換個名字或清除搜尋。'),
+                ),
+            ],
+            names(candidates, selected: false),
           ],
           if (local.isNotEmpty) ...[
             const SizedBox(height: 12),
@@ -342,6 +407,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     await editName(
       context,
       title: '新增常用朋友',
+      confirm: confirmFriendName,
       helperText: '儲存後可在每次聚餐勾選。這餐要出席，請再點選名字。',
       initial: '',
       save: (name) async {
@@ -380,29 +446,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       builder: (dialogContext) => AlertDialog(
         scrollable: true,
         title: const Text('確認更新這餐'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '帳單總額 ${Money.format(updated.total)} · ${updated.people.length} 人平分',
-            ),
-            if (original.recordedAsPersonalExpense &&
-                !updated.recordedAsPersonalExpense)
-              const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text('更新後沒有本人的分攤金額，這餐會從「我的支出」移除。'),
-              )
-            else if (updated.recordedAsPersonalExpense)
-              Text('我的支出 · ${Money.format(updated.selfShare)}'),
-            const SectionTitle('更新後的轉帳清單'),
-            if (updated.transfers.isEmpty) const Text('本次無須轉帳'),
-            for (final transfer in updated.transfers)
-              Text(
-                '${updated.people[transfer.fromId]} → ${updated.people[transfer.toId]}　${Money.format(transfer.amount)}',
-              ),
-          ],
-        ),
+        content: QuickMealChanges(original: original, updated: updated),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -422,16 +466,58 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     return accepted == true;
   }
 
+  Future<bool> _allowSimilar(QuickMeal previous) async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('這餐可能已經存過了'),
+        content: Text(
+          '${previous.displayTitle} · ${shortDate(previous.mealDate)}\n'
+          '${Money.format(previous.total)} · ${previous.people.length} 人平分\n\n'
+          '最近 5 分鐘內有一餐的出席者、總額、交付及找零都相同。查看原紀錄後，這份草稿會保留。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('繼續填寫'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'view'),
+            child: const Text('查看舊帳'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'add'),
+            child: const Text('仍然新增'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return false;
+    if (choice == 'view') {
+      await openPage<void>(context, QuickMealResultScreen(meal: previous));
+    }
+    return choice == 'add';
+  }
+
   Future<void> _save(QuickMeal meal) async {
     if (_saving || _confirming || _conflict || _committed != null) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final controller = AppScope.of(context);
     final original = widget.originalMeal;
-    if (original != null) {
+    final similar = original == null
+        ? controller.data.recentDuplicate(meal)
+        : null;
+    if (original != null || similar != null) {
       _confirming = true;
-      final accepted = await _confirmUpdate(original, meal);
-      _confirming = false;
-      if (!mounted || !accepted) return;
+      try {
+        final accepted = original != null
+            ? await _confirmUpdate(original, meal)
+            : await _allowSimilar(similar!);
+        if (!mounted || !accepted) return;
+      } finally {
+        _confirming = false;
+      }
     }
     setState(() {
       _saving = true;
@@ -485,17 +571,50 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     }
   }
 
-  Future<void> _viewLatest() async {
-    if (_saving || _confirming) return;
-    _confirming = true;
-    final discard = await confirmAction(
-      context,
-      '查看最新版？',
-      '這會捨棄目前未儲存的修改，回到最新的分帳結果。',
-      '捨棄修改並查看',
-    );
-    _confirming = false;
-    if (!mounted || !discard) return;
+  Future<bool> _confirmDiscard() async {
+    final editing = widget.originalMeal != null;
+    return await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            scrollable: true,
+            title: const Text('這餐還沒儲存'),
+            content: Text(
+              editing ? '離開會捨棄這次修改，原本的聚餐紀錄會保留。' : '離開會捨棄這餐的輸入。已存入常用名單的朋友會保留。',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: Text(editing ? '放棄修改' : '放棄這餐'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('繼續填寫'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<void> _leave({required bool dirty, bool viewLatest = false}) async {
+    if (_saving || _confirming || _committed != null) return;
+    if (dirty) {
+      _confirming = true;
+      final discard = viewLatest
+          ? await confirmAction(
+              context,
+              '查看最新版？',
+              '這會捨棄目前未儲存的修改，回到最新的分帳結果。',
+              '捨棄修改並查看',
+            )
+          : await _confirmDiscard();
+      _confirming = false;
+      if (!mounted || !discard) return;
+    }
+    if (!_conflict) {
+      Navigator.pop(context);
+      return;
+    }
     setState(() => _saving = true);
     try {
       await AppScope.of(context).refresh();
@@ -540,8 +659,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     final data = AppScope.of(context).data;
     final savedPeople = data.quickMealPeople;
     final people = _choices(savedPeople, data.quickMeals);
-    final lastIds =
-        data.quickMeals.firstOrNull?.people.keys ?? const <String>[];
+    final lastIds = data.lastSavedMeal?.people.keys ?? const <String>[];
     final reusableIds = lastIds.where(savedPeople.containsKey).toList();
     final attending = {
       for (final person in people.entries)
@@ -587,18 +705,30 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
           ? QuickMeal(
               id: _draftId,
               createdAt: _createdAt,
+              mealDate: _mealDay,
               total: total!,
               payments: paid.amounts,
               changeReceived: change.amounts,
               people: attending,
             )
           : original.edited(
+              mealDate: _mealDay,
+              title: _title.text.trim(),
               total: total!,
               payments: paid.amounts,
               changeReceived: change.amounts,
               people: attending,
             );
     }
+    // 比對實際內容，忽略選取順序、相同金額的不同寫法及已取消的臨時人選。
+    // 舊餐一開始必定有效，因此無法預覽的編輯也需要保護。
+    final dirty = original == null
+        ? !DateUtils.isSameDay(_mealDay, _initialDay) ||
+              _amount.text.trim().isNotEmpty ||
+              _attendees.isNotEmpty ||
+              _cash.payers.isNotEmpty ||
+              _cash.receivers.isNotEmpty
+        : preview == null || !original.sameContents(preview);
     final submit = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -627,7 +757,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
           onPressed: _saving
               ? null
               : _conflict
-              ? _viewLatest
+              ? () => _leave(dirty: dirty, viewLatest: true)
               : preview == null
               ? null
               : () => _save(preview!),
@@ -646,9 +776,9 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       ],
     );
     return PopScope(
-      canPop: !_saving && !_conflict,
+      canPop: !_saving && !_conflict && !dirty,
       onPopInvokedWithResult: (popped, result) {
-        if (!popped && _conflict && !_saving) _viewLatest();
+        if (!popped) _leave(dirty: dirty);
       },
       child: Scaffold(
         appBar: AppBar(
@@ -675,7 +805,13 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                     120 +
                         MediaQuery.textScalerOf(context)
                             .scale(_saveError == null && !_conflict ? 48 : 144);
-            return Column(
+            final padding = MediaQuery.paddingOf(context);
+            final wide =
+                !keyboardOpen &&
+                constraints.maxWidth - padding.horizontal >= 960 &&
+                constraints.maxHeight - padding.bottom >= 540 &&
+                MediaQuery.textScalerOf(context).scale(16) <= 20;
+            final form = Column(
               children: [
                 Expanded(
                   child: PageBody(
@@ -709,6 +845,33 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                         ),
                         onChanged: (_) => _editCash(() => _editedAmount = true),
                       ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: LedgerDateField(
+                          key: const ValueKey('meal-day'),
+                          label: '用餐日期',
+                          date: _mealDay,
+                          onChanged: _saving
+                              ? null
+                              : (date) => setState(
+                                  () => _mealDay = DateUtils.dateOnly(date),
+                                ),
+                        ),
+                      ),
+                      if (original != null) ...[
+                        const SizedBox(height: 8),
+                        TextField(
+                          key: const ValueKey('meal-title'),
+                          controller: _title,
+                          readOnly: _saving,
+                          decoration: const InputDecoration(
+                            labelText: '聚餐名稱（選填）',
+                            helperText: '方便自己找紀錄，留空可清除。名稱不會放進分享文字。',
+                            helperMaxLines: 4,
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ],
                       TextFieldTapRegion(
                         child: Wrap(
                           alignment: WrapAlignment.spaceBetween,
@@ -904,7 +1067,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                             key: const ValueKey('meal-missing'),
                           ),
                         ),
-                      if (preview != null)
+                      if (!wide && preview != null)
                         ExpansionTile(
                           key: const ValueKey('meal-preview'),
                           title: const Text('預覽全桌分攤'),
@@ -926,6 +1089,40 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                     ),
                   ),
               ],
+            );
+            // 單欄也保留相同的表單父節點，切換尺寸時維持焦點、游標與捲動位置。
+            return Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1120),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(flex: 3, child: form),
+                    if (wide) ...[
+                      const VerticalDivider(width: 1),
+                      Expanded(
+                        flex: 2,
+                        child: PrimaryScrollController.none(
+                          child: PageBody(
+                            key: const ValueKey('meal-side-preview'),
+                            children: [
+                              const SectionTitle('預覽全桌分攤'),
+                              if (preview != null)
+                                MealBreakdown(
+                                  meal: preview,
+                                  insidePreview: true,
+                                )
+                              else
+                                const Text('填妥帳單、出席、付款與找零後，這裡會顯示每人分攤與轉帳建議。'),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             );
           },
         ),

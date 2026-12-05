@@ -101,6 +101,13 @@ void main() {
     expect(data.quickMeals, isEmpty);
     await back(t);
     expectHomeWithoutExample(t);
+    await tapLabel(t, '全部聚餐紀錄');
+    expect(find.text('尚無聚餐紀錄'), findsOneWidget);
+    await tapLabel(t, '開始聚餐分帳');
+    expect(find.byKey(const ValueKey('meal-amount')), findsOneWidget);
+    await back(t);
+    await back(t);
+    expect((await repo.load()).quickMeals, isEmpty);
     await t.pumpWidget(const SizedBox.shrink());
     await launch(t, repo);
     expectHomeWithoutExample(t);

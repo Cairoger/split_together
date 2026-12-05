@@ -20,6 +20,8 @@ class SettlementScreen extends StatefulWidget {
 
 class _SettlementScreenState extends State<SettlementScreen> {
   bool _deleting = false;
+  String? _lastSavedId;
+  int _saveCount = 0;
   String? _error;
 
   String _direction(Ledger group, String from, String to) =>
@@ -70,21 +72,67 @@ class _SettlementScreenState extends State<SettlementScreen> {
     }
   }
 
-  void _form([Transfer? suggestion]) {
-    openPage<void>(
+  Future<void> _correct(Ledger group, Repayment payment) async {
+    final controller = AppScope.of(context);
+    int limit;
+    try {
+      limit = repaymentCorrectionLimit(group, payment);
+    } on FormatException {
+      setState(() => _error = '依目前帳目，這筆還款沒有可更正的金額。請先核對消費與還款紀錄。');
+      return;
+    }
+    final changed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _CorrectionDialog(
+        direction: _direction(group, payment.fromId, payment.toId),
+        payment: payment,
+        limit: limit,
+        save: (amount) => controller.change(
+          (repo) => repo.correctRepayment(group.id, payment, amount),
+        ),
+      ),
+    );
+    if (mounted && changed == true) {
+      setState(() {
+        _lastSavedId = payment.id;
+        _saveCount++;
+        _error = null;
+      });
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('已更正還款金額，餘額與建議已更新。')));
+    }
+  }
+
+  Future<void> _form([Transfer? suggestion]) async {
+    final id = await openPage<String>(
       context,
       _RepaymentForm(groupId: widget.groupId, suggestion: suggestion),
     );
+    if (mounted && id != null) {
+      setState(() {
+        _lastSavedId = id;
+        _saveCount++;
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final group = AppScope.of(context).group(widget.groupId);
-    final balances = BalanceService.balances(group);
+    final latest = latestRepayment(group);
+    final details = BalanceService.breakdown(group);
+    final balances = details.map((id, item) => MapEntry(id, item.net));
+    String name(String id) => id == group.self.id ? '你' : group.member(id).name;
     final suggestions = SettlementService.suggest(balances);
+    final saved = group.repayments
+        .where((r) => r.id == _lastSavedId)
+        .firstOrNull;
     return Scaffold(
-      appBar: AppBar(title: const Text('智慧結算')),
+      appBar: AppBar(title: const Text('建議怎麼轉帳')),
       body: PageBody(
+        // Return to the updated suggestions even if the form opened far down the list.
+        key: ValueKey(_saveCount),
         children: [
           Card(
             color: Theme.of(context).colorScheme.primaryContainer,
@@ -99,7 +147,9 @@ class _SettlementScreenState extends State<SettlementScreen> {
                   ),
                   const SizedBox(height: 4),
                   LedgerAmount(
-                    balanceLabel(balances[group.self.id]!),
+                    balances[group.self.id] == 0
+                        ? '個人已結清 · ${Money.format(0)}'
+                        : balanceLabel(balances[group.self.id]!),
                     prominent: true,
                     color: Theme.of(context).colorScheme.onPrimaryContainer,
                   ),
@@ -108,7 +158,14 @@ class _SettlementScreenState extends State<SettlementScreen> {
               ),
             ),
           ),
-          const SectionTitle('還款建議'),
+          if (saved != null)
+            Semantics(
+              liveRegion: true,
+              child: LedgerAmount(
+                '已記錄實付 · ${_direction(group, saved.fromId, saved.toId)} ${Money.format(saved.amount)}',
+              ),
+            ),
+          SectionTitle(saved == null ? '還款建議' : '更新後的還款建議'),
           if (suggestions.isEmpty)
             const EmptyCard(
               Icons.check_circle_outline,
@@ -116,25 +173,23 @@ class _SettlementScreenState extends State<SettlementScreen> {
               '目前沒有需要還款的成員。',
             )
           else ...[
+            const Text('這是轉帳建議，還沒付款'),
             for (final t in suggestions)
-              ListTile(
-                title: Text(
-                  _direction(group, t.fromId, t.toId),
-                  semanticsLabel:
-                      '${group.member(t.fromId).name}應付給${group.member(t.toId).name}',
-                ),
-                subtitle: LedgerAmount(Money.format(t.amount)),
-                trailing: group.archived
-                    ? null
-                    : const Icon(Icons.chevron_right),
-                onTap: group.archived ? null : () => _form(t),
+              _Suggestion(
+                key: ValueKey((t.fromId, t.toId)),
+                from: name(t.fromId),
+                to: name(t.toId),
+                amount: t.amount,
+                payable: -balances[t.fromId]!,
+                receivable: balances[t.toId]!,
+                onRecord: group.archived ? null : () => _form(t),
               ),
             const SizedBox(height: 8),
             if (!group.archived)
-              FilledButton.icon(
+              TextButton.icon(
                 onPressed: _form,
                 icon: const Icon(Icons.add),
-                label: const Text('記錄還款'),
+                label: const Text('登記其他還款'),
               ),
             if (!group.archived) const SizedBox(height: 8),
             OutlinedButton.icon(
@@ -148,15 +203,10 @@ class _SettlementScreenState extends State<SettlementScreen> {
             child: Column(
               children: [
                 for (final m in group.members)
-                  ListTile(
-                    title: Text(m.name),
-                    subtitle: LedgerAmount(
-                      balanceLabel(balances[m.id]!),
-                      color: balanceColor(
-                        Theme.of(context).colorScheme,
-                        balances[m.id]!,
-                      ),
-                    ),
+                  _MemberDetails(
+                    key: ValueKey(m.id),
+                    name: m.isSelf ? '${m.name}（你）' : m.name,
+                    detail: details[m.id]!,
                   ),
               ],
             ),
@@ -177,29 +227,246 @@ class _SettlementScreenState extends State<SettlementScreen> {
             ),
           for (final payment in group.repayments)
             Card(
-              child: ListTile(
-                title: Text(_direction(group, payment.fromId, payment.toId)),
-                subtitle: Text(
-                  [
-                    '${Money.format(payment.amount)}　·　${shortDate(payment.paidAt)}',
-                    if (payment.note.isNotEmpty) payment.note,
-                  ].join('\n'),
-                ),
-                trailing: group.archived
-                    ? null
-                    : IconButton(
-                        tooltip: '撤銷還款紀錄',
-                        icon: const Icon(Icons.delete_outline),
-                        onPressed: _deleting
-                            ? null
-                            : () => _remove(group, payment),
-                      ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ListTile(
+                    title: Text(
+                      _direction(group, payment.fromId, payment.toId),
+                    ),
+                    subtitle: Text(
+                      [
+                        '實付 ${Money.format(payment.amount)}　·　${shortDate(payment.paidAt)}',
+                        if (payment.note.isNotEmpty) payment.note,
+                      ].join('\n'),
+                    ),
+                    trailing: group.archived
+                        ? null
+                        : IconButton(
+                            tooltip: '撤銷還款紀錄',
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: _deleting
+                                ? null
+                                : () => _remove(group, payment),
+                          ),
+                  ),
+                  if (!group.archived && payment.id == latest?.id)
+                    TextButton.icon(
+                      onPressed: _deleting
+                          ? null
+                          : () => _correct(group, payment),
+                      icon: const Icon(Icons.edit_outlined),
+                      label: const Text('更正最後一筆還款金額'),
+                    ),
+                ],
               ),
             ),
         ],
       ),
     );
   }
+}
+
+class _CorrectionDialog extends StatefulWidget {
+  const _CorrectionDialog({
+    required this.direction,
+    required this.payment,
+    required this.limit,
+    required this.save,
+  });
+
+  final String direction;
+  final Repayment payment;
+  final int limit;
+  final Future<void> Function(int amount) save;
+
+  @override
+  State<_CorrectionDialog> createState() => _CorrectionDialogState();
+}
+
+class _CorrectionDialogState extends State<_CorrectionDialog> {
+  late String text = Money.input(widget.payment.amount);
+  bool saving = false;
+  String? error;
+
+  Future<void> _save(int amount) async {
+    if (saving) return;
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      await widget.save(amount);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        saving = false;
+        error = e is FormatException ? e.message : '未能更正，原紀錄已保留。請再試一次。';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    int? amount;
+    String? invalid;
+    try {
+      amount = Money.parseTwd(text);
+      if (amount > widget.limit) invalid = '金額超過可更正上限。';
+    } on FormatException catch (e) {
+      invalid = e.message;
+    }
+    return PopScope(
+      canPop: !saving,
+      child: AlertDialog(
+        scrollable: true,
+        title: const Text('更正還款金額'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('${shortDate(widget.payment.paidAt)}　${widget.direction}'),
+            LedgerAmount('原實付 ${Money.format(widget.payment.amount)}'),
+            const Text('只修改這筆紀錄的金額，日期和備註會保留。這個操作不會轉帳。'),
+            const SizedBox(height: 16),
+            TextFormField(
+              initialValue: text,
+              readOnly: saving,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: '更正後實付',
+                helperText: '上限 ${Money.format(widget.limit)}',
+                helperMaxLines: 3,
+                errorText: invalid,
+                errorMaxLines: 4,
+              ),
+              onChanged: (value) => setState(() {
+                text = value;
+                error = null;
+              }),
+            ),
+            if (error != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: saving ? null : () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed:
+                saving ||
+                    invalid != null ||
+                    amount == null ||
+                    amount == widget.payment.amount
+                ? null
+                : () => _save(amount!),
+            child: Text(saving ? '儲存中…' : '確認更正'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Suggestion extends StatelessWidget {
+  const _Suggestion({
+    super.key,
+    required this.from,
+    required this.to,
+    required this.amount,
+    required this.payable,
+    required this.receivable,
+    required this.onRecord,
+  });
+
+  final String from, to;
+  final int amount, payable, receivable;
+  final VoidCallback? onRecord;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            header: true,
+            label: '$from應付給$to ${Money.format(amount)}',
+            excludeSemantics: true,
+            child: LedgerAmount('$from → $to｜${Money.format(amount)}'),
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text('為什麼這樣轉？', semanticsLabel: '為什麼建議$from轉給$to？'),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            childrenPadding: const EdgeInsets.only(bottom: 12),
+            children: [
+              Text(
+                '這個群組裡，$from共應付 ${Money.format(payable)}，$to共應收 ${Money.format(receivable)}。這筆建議由$from轉 ${Money.format(amount)} 給$to。',
+              ),
+              const SizedBox(height: 8),
+              const Text('先算每個人最後該付或該收多少，再把要付的錢分給應收的人。收款人可能不同，但你最後付或收的總額不變。'),
+              const SectionTitle('範例'),
+              const Text(
+                r'假設你要給小林 NT$300，小林要給小安 NT$300，你可以直接給小安 NT$300，小林就不用先收再轉。',
+              ),
+              const SizedBox(height: 8),
+              const Text('要核對這個群組的實際款項，請展開下方「成員餘額」中的姓名。'),
+            ],
+          ),
+          if (onRecord != null)
+            FilledButton.tonal(
+              onPressed: onRecord,
+              child: Text(
+                '登記已付款',
+                semanticsLabel: '登記已付款，$from轉給$to ${Money.format(amount)}',
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _MemberDetails extends StatelessWidget {
+  const _MemberDetails({super.key, required this.name, required this.detail});
+  final String name;
+  final MemberBalance detail;
+
+  @override
+  Widget build(BuildContext context) => ExpansionTile(
+    title: Text(name),
+    subtitle: LedgerAmount(
+      balanceLabel(detail.net),
+      color: balanceColor(Theme.of(context).colorScheme, detail.net),
+    ),
+    expandedCrossAxisAlignment: CrossAxisAlignment.start,
+    childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+    children: [
+      LedgerAmount.detail('先付金額　${Money.format(detail.advanced)}'),
+      LedgerAmount.detail('自己分攤　${Money.format(detail.share)}'),
+      LedgerAmount.detail('已付還款　${Money.format(detail.repaid)}'),
+      LedgerAmount.detail('已收還款　${Money.format(detail.received)}'),
+      const Divider(),
+      LedgerAmount.detail(
+        '${Money.input(detail.advanced)} − ${Money.input(detail.share)} ＋ '
+        '${Money.input(detail.repaid)} − ${Money.input(detail.received)} '
+        '＝ ${Money.input(detail.net)}（元）',
+      ),
+    ],
+  );
 }
 
 class _RepaymentForm extends StatefulWidget {
@@ -248,6 +515,9 @@ class _RepaymentFormState extends State<_RepaymentForm> {
     super.dispose();
   }
 
+  String _remaining(Ledger group, String from, int balance, int amount) =>
+      '記錄後，${group.member(from).name}在群組仍應付 ${Money.format(-balance - amount)}';
+
   Future<void> _submit(Ledger group) async {
     if (_busy) return;
     final controller = AppScope.of(context);
@@ -261,8 +531,10 @@ class _RepaymentFormState extends State<_RepaymentForm> {
       final ok = await confirmAction(
         context,
         '確認已還款',
-        '$direction\n'
-            '${shortDate(_date)} 已實際支付 ${Money.format(amount)}？',
+        '${shortDate(_date)}　$direction\n'
+            '這次實付 ${Money.format(amount)}\n'
+            '${_remaining(group, from, BalanceService.balances(group)[from]!, amount)}\n\n'
+            '確認已付款再記錄。儲存後會重新計算全組建議，剩餘款項可能要付給不同的人。',
         '確認記錄',
       );
       if (!ok || !mounted) return;
@@ -276,7 +548,7 @@ class _RepaymentFormState extends State<_RepaymentForm> {
         createdAt: DateTime.now().toUtc(),
       );
       await controller.change((repo) => repo.addRepayment(group.id, payment));
-      if (mounted) Navigator.pop(context);
+      if (mounted) Navigator.pop(context, payment.id);
     } catch (e) {
       if (mounted) setState(() => _error = errorMessage(e));
     } finally {
@@ -292,8 +564,9 @@ class _RepaymentFormState extends State<_RepaymentForm> {
     final creditors = group.members.where((m) => balances[m.id]! > 0);
     final limit = _limit(balances);
     String? invalid;
+    int? value;
     try {
-      final value = Money.parse(_amount.text);
+      value = Money.parse(_amount.text);
       if (value > limit) invalid = '還款金額超過可記錄上限。';
     } catch (e) {
       invalid = _amount.text.isEmpty ? '請輸入還款金額。' : errorMessage(e);
@@ -315,14 +588,12 @@ class _RepaymentFormState extends State<_RepaymentForm> {
           else ...[
             DropdownButtonFormField<String>(
               initialValue: from,
+              isDense: false,
               isExpanded: true,
               decoration: const InputDecoration(labelText: '付款人'),
               items: [
                 for (final m in debtors)
-                  DropdownMenuItem(
-                    value: m.id,
-                    child: Text(m.name, overflow: TextOverflow.ellipsis),
-                  ),
+                  DropdownMenuItem(value: m.id, child: Text(m.name)),
               ],
               onChanged: _busy
                   ? null
@@ -334,14 +605,12 @@ class _RepaymentFormState extends State<_RepaymentForm> {
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               initialValue: to,
+              isDense: false,
               isExpanded: true,
               decoration: const InputDecoration(labelText: '收款人'),
               items: [
                 for (final m in creditors)
-                  DropdownMenuItem(
-                    value: m.id,
-                    child: Text(m.name, overflow: TextOverflow.ellipsis),
-                  ),
+                  DropdownMenuItem(value: m.id, child: Text(m.name)),
               ],
               onChanged: _busy
                   ? null
@@ -350,14 +619,9 @@ class _RepaymentFormState extends State<_RepaymentForm> {
                       _amount.text = Money.input(_limit(balances));
                     }),
             ),
-            if (from == group.self.id && to != null)
-              RecipientBankCard(
-                key: ValueKey(to),
-                member: group.member(to),
-                amount: invalid == null ? Money.parse(_amount.text) : null,
-              ),
             const SizedBox(height: 12),
             TextFormField(
+              key: const ValueKey('repayment-amount'),
               controller: _amount,
               readOnly: _busy,
               style: Theme.of(context).textTheme.titleLarge,
@@ -375,6 +639,26 @@ class _RepaymentFormState extends State<_RepaymentForm> {
               ),
               onChanged: (_) => setState(() {}),
             ),
+            if (from != null && value != null && invalid == null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    LedgerAmount('這次實付 ${Money.format(value)}'),
+                    LedgerAmount.detail(
+                      _remaining(group, from, balances[from]!, value),
+                    ),
+                    const Text('剩餘款項依更新後的還款建議分配。'),
+                  ],
+                ),
+              ),
+            if (from == group.self.id && to != null)
+              RecipientBankCard(
+                key: ValueKey(to),
+                member: group.member(to),
+                amount: invalid == null ? value : null,
+              ),
             const SizedBox(height: 12),
             LedgerDateField(
               label: '還款日期',

@@ -174,6 +174,9 @@ void main() {
     final picker = FakeFilePicker()..waitForSave = Completer<void>();
     await showBackup(t, repo, picker);
     expect(picker.saves, 0);
+    expect(find.textContaining('未加密'), findsOneWidget);
+    expect(find.textContaining('「下載」資料夾'), findsOneWidget);
+    expect(find.textContaining('分享分帳清單'), findsOneWidget);
     await tap(t, '匯出備份檔');
     await tap(t, '匯出備份檔');
     expect(picker.saves, 1);
@@ -257,6 +260,11 @@ void main() {
     final target = FailingRestoreRepository();
     await showBackup(t, target, picker);
     await tap(t, '從備份檔還原');
+    expect(find.text('會還原'), findsOneWidget);
+    expect(find.textContaining('找零和已記入的餐費'), findsOneWidget);
+    expect(find.text('需重新設定'), findsOneWidget);
+    expect(find.textContaining('專用收款帳號欄'), findsOneWidget);
+    expect(find.textContaining('備份時間'), findsOneWidget);
     expect(find.textContaining('消費　1 筆'), findsOneWidget);
     expect(find.textContaining('快速聚餐　1 餐'), findsOneWidget);
     expect(find.textContaining('還款　1 筆'), findsOneWidget);

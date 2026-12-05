@@ -89,6 +89,19 @@ void main() {
     await openApp(tester, repo);
     await tap(tester, '設定');
     final dark = find.text('黑暗模式');
+    if (dark.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(
+        dark,
+        180,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+    }
     if (dark.hitTestable().evaluate().isEmpty) {
       await tester.ensureVisible(dark);
       await tester.pumpAndSettle();

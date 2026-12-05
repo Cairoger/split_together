@@ -123,6 +123,46 @@ class _ReadFailure extends MemorySplitRepository {
 }
 
 void main() {
+  testWidgets('舊餐只比較實際內容，未動或等額改回原值直接返回，找零異動則先保護', (tester) async {
+    final repo = MemorySplitRepository();
+    final guest = quickMealGuestId('old', 1);
+    final original = QuickMeal(
+      id: 'old',
+      createdAt: date,
+      total: 219600,
+      people: {self: '我', guest: '小林'},
+      payments: {self: 60000, guest: 160000},
+      changeReceived: {guest: 400},
+    );
+    await repo.saveQuickMeal(original);
+    await openEditor(tester, repo);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await click(tester, find.text('開啟測試紀錄'));
+    await click(tester, byKey('meal-change-$guest'));
+    await click(tester, byKey('meal-change-$self'));
+    await click(tester, find.byType(BackButton));
+    expect(find.text('這餐還沒儲存'), findsOneWidget);
+    await click(tester, find.text('繼續填寫'));
+    await reveal(tester, byKey('meal-change-$self'));
+    expect(
+      tester.widget<CheckboxListTile>(byKey('meal-change-$self')).value,
+      isTrue,
+    );
+    expect(await fieldValue(tester, 'meal-payer-amount-$guest'), '1600');
+    await click(tester, byKey('meal-change-$self'));
+    await click(tester, byKey('meal-change-$guest'));
+    await enter(tester, byKey('meal-payer-amount-$guest'), '1,600.00');
+    await enter(tester, byKey('meal-amount'), r'NT$2,196');
+    await click(tester, find.byType(BackButton));
+    expect(find.text('這餐還沒儲存'), findsNothing);
+    expect(find.text('開啟測試紀錄'), findsOneWidget);
+    expect(
+      (await repo.load()).quickMeals.single.sameContents(original),
+      isTrue,
+    );
+  });
+
   testWidgets('寫入成功但重讀失敗只重新讀取，不再寫入', (tester) async {
     final repo = _ReadFailure();
     await saveFour(repo);
@@ -256,6 +296,8 @@ void main() {
     await enter(tester, byKey('meal-amount'), '1600');
     await click(tester, byKey('meal-save'));
     final dialog = find.byType(AlertDialog);
+    expect(find.text(r'當時的我 → 臨時 1　NT$400'), findsNothing);
+    await click(tester, find.text('更新後的轉帳清單'));
     expect(
       find.descendant(of: dialog, matching: find.text(r'當時的我 → 臨時 1　NT$400')),
       findsOneWidget,
@@ -265,6 +307,8 @@ void main() {
     expect(await fieldValue(tester, 'meal-amount'), '1600');
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+    expect(find.text('這餐還沒儲存'), findsOneWidget);
+    await click(tester, find.text('放棄修改'));
     expect(repo.updates, 0);
     final unchanged = (await repo.load()).quickMeals.single;
     expect(unchanged.shareText, old.shareText);

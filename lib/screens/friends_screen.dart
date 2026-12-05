@@ -13,6 +13,37 @@ String friendAccountSummary(SavedFriend friend) {
   return '${bankLabel(code)} · 末四碼 $tail';
 }
 
+Future<bool> confirmFriendName(
+  BuildContext context,
+  String input, {
+  SavedFriend? editing,
+}) async {
+  final name = input.trim();
+  if (name.isEmpty || name == editing?.name) return true;
+  final matches = AppScope.of(context).data.activeFriends
+      .any((f) => f.id != editing?.id && f.name == name);
+  if (!matches) return true;
+  return await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          scrollable: true,
+          title: const Text('已有同名朋友'),
+          content: Text('常用名單已有「$name」。可以加上暱稱方便辨認，或保留同名。每位朋友會分開保存，聚餐時會用編號區分。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('修改名稱'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('仍使用同名'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+}
+
 class FriendsScreen extends StatefulWidget {
   const FriendsScreen({super.key});
 
@@ -37,6 +68,8 @@ class _FriendsScreenState extends State<FriendsScreen> {
       context,
       title: friend == null ? '新增常用朋友' : '重新命名',
       initial: friend?.name ?? '',
+      confirm: (dialog, name) =>
+          confirmFriendName(dialog, name, editing: friend),
       save: (name) async {
         if (friend == null) {
           await controller.change((repo) => repo.createFriend(name));
@@ -516,8 +549,11 @@ class _MemberSheetState extends State<_MemberSheet> {
   }
 
   String? get nameError {
+    if (linking && selectSaved) return null;
     if (name.text.trim().isEmpty) return '請輸入成員名稱';
-    if (widget.usedNames.contains(name.text.trim())) return '群組裡已經有這個名稱';
+    if (!linking && widget.usedNames.contains(name.text.trim())) {
+      return '群組裡已經有這個名稱';
+    }
     return null;
   }
 
@@ -550,9 +586,16 @@ class _MemberSheetState extends State<_MemberSheet> {
         if (code == null) throw const FormatException('請在收款資料中選擇銀行或輸入三碼代碼');
         number = normalizeAccountNumber(account.text);
       }
+      if (!selectSaved &&
+          saveFriend &&
+          !await confirmFriendName(context, name.text)) {
+        if (mounted) setState(() => busy = false);
+        return;
+      }
+      if (!mounted) return;
       await widget.save(
         MemberDraft(
-          name: name.text.trim(),
+          name: linking && selectSaved ? widget.linkName! : name.text.trim(),
           friendId: selectedId,
           saveAsFriend: !selectSaved && saveFriend,
           bankCode: code,
@@ -573,6 +616,7 @@ class _MemberSheetState extends State<_MemberSheet> {
   @override
   Widget build(BuildContext context) {
     final friends = AppScope.of(context).data.activeFriends;
+    final labels = AppScope.of(context).data.quickMealPeople;
     final matches = _matchingFriends(friends, search);
     final choice = friends.where((f) => f.id == selectedId).firstOrNull;
     final submitLabel = linking ? '儲存連結' : '加入成員';
@@ -628,7 +672,7 @@ class _MemberSheetState extends State<_MemberSheet> {
                     ListTile(
                       key: ValueKey(friend.id),
                       enabled: !widget.usedFriendIds.contains(friend.id),
-                      title: Text(friend.name),
+                      title: Text(labels[friend.id]!),
                       subtitle: Text(
                         widget.usedFriendIds.contains(friend.id)
                             ? '已在此群組'
@@ -646,7 +690,7 @@ class _MemberSheetState extends State<_MemberSheet> {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.contacts_outlined),
-                    title: Text(choice.name),
+                    title: Text(labels[choice.id]!),
                     subtitle: Text(friendAccountSummary(choice)),
                     trailing: IconButton(
                       tooltip: '重新選擇朋友',
@@ -657,12 +701,17 @@ class _MemberSheetState extends State<_MemberSheet> {
                       }),
                     ),
                   ),
-                if (!selectSaved || choice != null)
+                if (linking && selectSaved && choice != null)
+                  Text('群組成員 · ${widget.linkName}')
+                else if (!selectSaved || choice != null)
                   TextField(
                     controller: name,
-                    readOnly: linking,
                     decoration: InputDecoration(
-                      labelText: '成員名稱',
+                      labelText: linking && !selectSaved ? '朋友名稱' : '成員名稱',
+                      helperText: linking && !selectSaved
+                          ? '只用於常用名單，群組仍顯示「${widget.linkName}」。'
+                          : null,
+                      helperMaxLines: 3,
                       errorText: touchedName ? nameError : null,
                     ),
                     onChanged: (_) => setState(() {

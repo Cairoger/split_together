@@ -324,7 +324,7 @@ class GroupScreen extends StatelessWidget {
     if (!await confirmAction(
       context,
       '$action群組',
-      g.archived ? '解除封存後，可繼續記帳及管理成員。' : '封存後仍可查閱所有紀錄。',
+      g.archived ? '解除封存後，可繼續記帳及管理成員。' : '封存後仍可查閱所有紀錄。可到「群組 → 已封存」找回並解除封存。',
       action,
     )) {
       return;
@@ -342,7 +342,9 @@ class GroupScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = AppScope.of(context).group(groupId);
-    final value = BalanceService.balances(g)[g.self.id]!;
+    final balances = BalanceService.balances(g);
+    final value = balances[g.self.id]!;
+    final settled = balances.values.every((amount) => amount == 0);
     final expenses = [...g.expenses]
       ..sort((a, b) => b.spentAt.compareTo(a.spentAt));
     return Scaffold(
@@ -354,10 +356,11 @@ class GroupScreen extends StatelessWidget {
             itemBuilder: (_) => [
               if (!g.archived)
                 const PopupMenuItem(value: 'edit', child: Text('編輯群組')),
-              PopupMenuItem(
-                value: 'archive',
-                child: Text(g.archived ? '解除封存群組' : '封存群組'),
-              ),
+              if (g.archived || settled)
+                PopupMenuItem(
+                  value: 'archive',
+                  child: Text(g.archived ? '解除封存群組' : '封存群組'),
+                ),
             ],
             onSelected: (option) {
               if (option == 'edit') {
@@ -399,12 +402,18 @@ class GroupScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '我：${balanceLabel(value)}',
+                    '我的餘額 · ${value == 0 ? Money.format(0) : balanceLabel(value)}',
                     style: TextStyle(
                       color: balanceColor(Theme.of(context).colorScheme, value),
                       fontWeight: FontWeight.w600,
                     ),
                   ),
+                  const SizedBox(height: 6),
+                  Text(settled ? '全組已結清' : '全組尚未結清，所有成員餘額歸零後才能封存。'),
+                  if (g.archived)
+                    const Text('可到「群組 → 已封存」找回這個群組，從群組選項解除封存。')
+                  else if (settled)
+                    const Text('可從右上角的群組選項手動封存。'),
                 ],
               ),
             ),
@@ -422,7 +431,7 @@ class GroupScreen extends StatelessWidget {
               onPressed: () =>
                   openPage(context, SettlementScreen(groupId: groupId)),
               icon: const Icon(Icons.swap_horiz),
-              label: const Text('智慧結算'),
+              label: const Text('建議怎麼轉帳'),
             ),
           const SizedBox(height: 8),
           Wrap(
@@ -434,7 +443,7 @@ class GroupScreen extends StatelessWidget {
                   onPressed: () =>
                       openPage(context, SettlementScreen(groupId: groupId)),
                   icon: const Icon(Icons.swap_horiz),
-                  label: const Text('智慧結算'),
+                  label: Text(settled ? '建議怎麼轉帳' : '查看還款建議'),
                 ),
               OutlinedButton.icon(
                 onPressed: () =>
@@ -484,6 +493,7 @@ Future<void> editName(
   required String title,
   required String initial,
   required Future<void> Function(String) save,
+  Future<bool> Function(BuildContext, String)? confirm,
   String? helperText,
   int maxLines = 1,
 }) => showDialog<void>(
@@ -493,6 +503,7 @@ Future<void> editName(
     title: title,
     initial: initial,
     save: save,
+    confirm: confirm,
     helperText: helperText,
     maxLines: maxLines,
   ),
@@ -503,11 +514,13 @@ class _NameDialog extends StatefulWidget {
     required this.title,
     required this.initial,
     required this.save,
+    required this.confirm,
     required this.helperText,
     required this.maxLines,
   });
   final String title, initial;
   final Future<void> Function(String) save;
+  final Future<bool> Function(BuildContext, String)? confirm;
   final String? helperText;
   final int maxLines;
   @override
@@ -525,6 +538,12 @@ class _NameDialogState extends State<_NameDialog> {
       error = null;
     });
     try {
+      final confirm = widget.confirm;
+      if (confirm != null && !await confirm(context, value)) {
+        if (mounted) setState(() => busy = false);
+        return;
+      }
+      if (!mounted) return;
       await widget.save(value);
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -544,6 +563,7 @@ class _NameDialogState extends State<_NameDialog> {
     content: TextFormField(
       autofocus: true,
       initialValue: widget.initial,
+      readOnly: busy,
       minLines: 1,
       maxLines: widget.maxLines,
       onChanged: (v) => value = v,

@@ -210,7 +210,7 @@ class SqliteSplitRepository extends LedgerRepository {
         await _checkActiveFriend(tx, id);
       }
       final batch = tx.batch();
-      _insertQuickMeal(batch, meal.withPersonalExpenseRecorded(false));
+      _insertQuickMeal(batch, meal.firstSavedNow());
       await batch.commit(noResult: true);
     });
   }
@@ -267,7 +267,7 @@ class SqliteSplitRepository extends LedgerRepository {
       'quick_meals',
       where: id == null ? null : 'id = ?',
       whereArgs: args,
-      orderBy: 'created_at DESC, id DESC',
+      orderBy: 'rowid',
     );
     if (meals.isEmpty) return [];
     final members = await tx.query(
@@ -287,6 +287,14 @@ class SqliteSplitRepository extends LedgerRepository {
   }
 
   QuickMeal _readQuickMeal(_Row row, List<_Row> members) => QuickMeal.recorded(
+    mealDate: QuickMeal.parseMealDate(row['meal_date']),
+    title: row['title'] as String,
+    savedAt: row['saved_at'] == null
+        ? null
+        : DateTime.fromMicrosecondsSinceEpoch(
+            row['saved_at'] as int,
+            isUtc: true,
+          ),
     id: row['id'] as String,
     createdAt: DateTime.fromMicrosecondsSinceEpoch(
       row['created_at'] as int,
@@ -542,13 +550,21 @@ class SqliteSplitRepository extends LedgerRepository {
       for (final removed in expenses.keys) {
         batch.delete('expenses', where: 'id = ?', whereArgs: [removed]);
       }
-      final payments = group.repayments.map((r) => r.id).toSet();
+      final payments = {for (final r in group.repayments) r.id: r};
       for (final payment in next.repayments) {
-        if (!payments.remove(payment.id)) {
+        final old = payments.remove(payment.id);
+        if (old == null) {
           batch.insert('settlements', _paymentRow(id, payment));
+        } else if (old.amount != payment.amount) {
+          batch.update(
+            'settlements',
+            {'amount_minor': payment.amount},
+            where: 'group_id = ? AND id = ?',
+            whereArgs: [id, payment.id],
+          );
         }
       }
-      for (final removed in payments) {
+      for (final removed in payments.keys) {
         batch.delete('settlements', where: 'id = ?', whereArgs: [removed]);
       }
       await batch.commit(noResult: true);
@@ -557,6 +573,8 @@ class SqliteSplitRepository extends LedgerRepository {
 }
 
 _Row _quickMealAmounts(QuickMeal meal) => {
+  'meal_date': meal.mealDateKey,
+  'title': meal.title,
   'total_minor': meal.total,
   // 保留舊表必要的外鍵，實際交付與找零均從出席者明細讀取。
   'payer_id': meal.payments.keys.first,
@@ -567,6 +585,7 @@ void _insertQuickMeal(Batch batch, QuickMeal meal) {
   batch.insert('quick_meals', {
     'id': meal.id,
     'created_at': meal.createdAt.microsecondsSinceEpoch,
+    'saved_at': meal.savedAt?.microsecondsSinceEpoch,
     ..._quickMealAmounts(meal),
   });
   _insertQuickMealPeople(batch, meal);

@@ -77,7 +77,7 @@ class _BankPickerState extends State<_BankPicker> {
                 ? '點選銀行加入常用名單，保留目前預設。'
                 : '點選銀行即可加入常用名單並設為預設。',
           ),
-          const Text('只搜尋內建名單，不檢查手機安裝狀態。按下「開啟銀行 App」才會嘗試開啟。'),
+          const Text('只搜尋內建名單，不檢查手機安裝狀態。按下開啟按鈕才會嘗試開啟。'),
           const SizedBox(height: 16),
           TextField(
             decoration: const InputDecoration(
@@ -112,7 +112,12 @@ class _BankPickerState extends State<_BankPicker> {
 }
 
 class BankOpenActions extends StatefulWidget {
-  const BankOpenActions({super.key, this.primary = false});
+  const BankOpenActions({
+    super.key,
+    this.primary = false,
+    required this.transferInfo,
+  });
+  final Widget transferInfo;
   final bool primary;
   @override
   State<BankOpenActions> createState() => _BankOpenActionsState();
@@ -121,7 +126,21 @@ class BankOpenActions extends StatefulWidget {
 class _BankOpenActionsState extends State<BankOpenActions> {
   bool busy = false;
   String? status;
-  static const failed = '無法開啟指定的銀行 App。請確認已安裝，或複製轉帳資訊後自行開啟。';
+  Future<void> showTransferInfo() => showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('轉帳資訊'),
+      scrollable: true,
+      content: widget.transferInfo,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('返回'),
+        ),
+      ],
+    ),
+  );
+
   Future<void> act(BankAppChoice? choice) async {
     if (busy) return;
     setState(() {
@@ -129,6 +148,15 @@ class _BankOpenActionsState extends State<BankOpenActions> {
       status = null;
     });
     String? message;
+    final official =
+        choice != null &&
+        BankLauncher.ios &&
+        !BankLauncher.supportsDirectOpen(choice);
+    final failure = choice == null
+        ? '無法儲存銀行選擇，請再試一次。'
+        : official
+        ? '無法開啟銀行官方頁面。可查看轉帳資訊後自行開啟銀行 App。'
+        : '無法開啟指定的銀行 App。可查看轉帳資訊後自行開啟，或切換銀行。';
     try {
       if (choice == null) {
         if (BankLauncher.android) {
@@ -137,14 +165,13 @@ class _BankOpenActionsState extends State<BankOpenActions> {
           await openPage<void>(context, const BankAppScreen());
         }
       } else {
-        final opened =
-            BankLauncher.ios && !BankLauncher.supportsDirectOpen(choice)
+        final opened = official
             ? await BankLauncher.openOfficialPage(choice)
             : await BankLauncher.open(choice);
-        if (!opened) message = failed;
+        if (!opened) message = failure;
       }
     } catch (_) {
-      message = choice == null ? '無法儲存銀行選擇，請再試一次。' : failed;
+      message = failure;
     }
     if (mounted) {
       setState(() {
@@ -163,7 +190,7 @@ class _BankOpenActionsState extends State<BankOpenActions> {
     final label = choice == null
         ? '選擇我的轉帳 App'
         : BankLauncher.android
-        ? '開啟銀行 App'
+        ? '開啟我的${choice.label} App'
         : choice.id.startsWith('ios-shortcut:')
         ? '執行捷徑：${choice.label}'
         : BankLauncher.supportsDirectOpen(choice)
@@ -173,18 +200,10 @@ class _BankOpenActionsState extends State<BankOpenActions> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (BankLauncher.android && choice != null)
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            children: [
-              Text('預設 · ${choice.label}'),
-              TextButton(
-                onPressed: busy ? null : () => act(null),
-                child: const Text('切換銀行'),
-              ),
-            ],
-          ),
+        const Divider(height: 24),
+        const SectionTitle('我的轉帳 App'),
+        const Text('請用自己的銀行 App 轉帳。切換銀行不會變更收款資料。若沒有支援的銀行，可複製資訊後自行開啟。'),
+        const SizedBox(height: 8),
         if (widget.primary)
           FilledButton.icon(
             key: const ValueKey('meal-bank-open'),
@@ -198,53 +217,84 @@ class _BankOpenActionsState extends State<BankOpenActions> {
             icon: const Icon(Icons.open_in_new),
             label: Text(label),
           ),
-        if (status != null) Semantics(liveRegion: true, child: Text(status!)),
+        if (status != null) ...[
+          Semantics(
+            container: true,
+            liveRegion: true,
+            child: Text(
+              status!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+          TextButton(onPressed: showTransferInfo, child: const Text('查看轉帳資訊')),
+        ],
+        if (status != null || (BankLauncher.android && choice != null))
+          TextButton(
+            onPressed: busy ? null : () => act(null),
+            child: Text(status == null ? '切換我的銀行' : '切換銀行'),
+          ),
       ],
     );
   }
 }
 
-class CopyTransferButton extends StatefulWidget {
-  const CopyTransferButton({
+/// Shared by meal results and group repayments. The destination comes only
+/// from this recipient's stable ID, never from the user's own launch choice.
+class RecipientTransferActions extends StatefulWidget {
+  const RecipientTransferActions({
     super.key,
     required this.name,
     required this.amount,
-    required this.friend,
+    required this.friendId,
+    this.accountKey,
   });
   final String name;
   final int? amount;
-  final SavedFriend? friend;
+  final String? friendId;
+  final Key? accountKey;
+
   @override
-  State<CopyTransferButton> createState() => _CopyTransferButtonState();
+  State<RecipientTransferActions> createState() =>
+      _RecipientTransferActionsState();
 }
 
-class _CopyTransferButtonState extends State<CopyTransferButton> {
+class _RecipientTransferActionsState extends State<RecipientTransferActions> {
   bool busy = false;
   String? status;
-  Future<void> copy() async {
-    if (busy || widget.amount == null) return;
+
+  Future<void> copy(SavedFriend? recipient, {required bool accountOnly}) async {
+    final amount = widget.amount;
+    if (busy || (!accountOnly && amount == null)) return;
     final repo = AppScope.of(context).repo;
-    final friend = widget.friend;
-    final lines = ['轉給${widget.name} ${Money.format(widget.amount!)}'];
+    final name = widget.name;
     setState(() {
       busy = true;
       status = null;
     });
     String message;
     try {
-      if (BankLauncher.android &&
-          friend != null &&
-          friend.bankCode != null &&
-          friend.lastFour != null) {
-        final account = await repo.readFriendAccount(friend.id);
+      // Read the full account only on explicit copy. Android uses a sensitive
+      // clip for combined details. Other platforms retain their original flow.
+      String? number;
+      if (accountOnly ||
+          (BankLauncher.android && recipient?.lastFour != null)) {
+        number = await repo.readFriendAccount(recipient!.id);
         if (!mounted) return;
-        if (account == null) throw StateError('missing');
-        lines.add('${bankLabel(friend.bankCode!)} $account');
+        if (number == null) throw StateError('missing');
       }
-      await BankLauncher.copyTransferInfo(lines.join('\n'));
-      message = lines.length > 1 ? '已複製轉帳資訊，含收款帳號。' : '已複製收款人與金額。';
+      if (accountOnly) {
+        await BankLauncher.copyAccount(number!);
+        message = '已複製$name的收款帳號。';
+      } else {
+        final text = [
+          '轉給$name ${Money.format(amount!)}',
+          if (number != null) '${bankLabel(recipient!.bankCode!)} $number',
+        ].join('\n');
+        await BankLauncher.copyTransferInfo(text);
+        message = number == null ? '已複製$name的姓名與金額。' : '已複製$name的轉帳資訊，含收款帳號。';
+      }
     } catch (_) {
-      message = '無法複製轉帳資訊，請確認收款資料後再試一次。';
+      message = '無法複製$name的資料，請確認收款資訊後再試一次。';
     }
     if (mounted) {
       setState(() {
@@ -255,19 +305,49 @@ class _CopyTransferButtonState extends State<CopyTransferButton> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      TextButton.icon(
-        onPressed: busy || widget.amount == null ? null : copy,
-        icon: const Icon(Icons.copy_outlined),
-        label: const Text('複製轉帳資訊'),
-      ),
-      if (BankLauncher.android && widget.friend?.lastFour != null)
-        const Text('複製轉帳資訊會包含完整收款帳號，請留意剪貼簿。'),
-      if (status != null) Semantics(liveRegion: true, child: Text(status!)),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final friend = AppScope.of(context).data.friends
+        .where((f) => f.id == widget.friendId)
+        .firstOrNull;
+    final hasAccount = friend?.bankCode != null && friend?.lastFour != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          hasAccount
+              ? '${bankLabel(friend!.bankCode!)} · 末四碼 ${friend.lastFour}'
+              : '尚未儲存收款帳號',
+        ),
+        if (BankLauncher.android && hasAccount)
+          Text(
+            '複製轉帳資訊會包含完整收款帳號，請留意剪貼簿。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            TextButton.icon(
+              onPressed: busy || widget.amount == null
+                  ? null
+                  : () => copy(friend, accountOnly: false),
+              icon: const Icon(Icons.copy_outlined),
+              label: Text('複製${widget.name}的轉帳資訊'),
+            ),
+            if (hasAccount)
+              TextButton.icon(
+                key: widget.accountKey,
+                onPressed: busy ? null : () => copy(friend, accountOnly: true),
+                icon: const Icon(Icons.copy),
+                label: Text('複製${widget.name}的收款帳號'),
+              ),
+          ],
+        ),
+        if (status != null)
+          Semantics(container: true, liveRegion: true, child: Text(status!)),
+      ],
+    );
+  }
 }
 
 class BankAppScreen extends StatefulWidget {
@@ -496,7 +576,7 @@ class _BankAppScreenState extends State<BankAppScreen> {
   }
 }
 
-class RecipientBankCard extends StatefulWidget {
+class RecipientBankCard extends StatelessWidget {
   const RecipientBankCard({
     super.key,
     required this.member,
@@ -505,79 +585,32 @@ class RecipientBankCard extends StatefulWidget {
   final int? amount;
   final Member member;
   @override
-  State<RecipientBankCard> createState() => _RecipientBankCardState();
-}
-
-class _RecipientBankCardState extends State<RecipientBankCard> {
-  bool busy = false;
-  String? status;
-
-  Future<void> copy(String id) async {
-    if (busy) return;
-    final repository = AppScope.of(context).repo;
-    setState(() {
-      busy = true;
-      status = null;
-    });
-    try {
-      final number = await repository.readFriendAccount(id);
-      if (number == null) throw StateError('missing');
-      if (!mounted) return;
-      await BankLauncher.copyAccount(number);
-      if (mounted) setState(() => status = '已複製收款帳號');
-    } catch (_) {
-      if (mounted) setState(() => status = '無法複製帳號，請到常用朋友確認收款資料。');
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final data = AppScope.of(context).data;
-    final friend = data.friends
-        .where((f) => f.id == widget.member.friendId)
-        .firstOrNull;
-    final bankCode = friend?.bankCode;
-    final lastFour = friend?.lastFour;
+    final transferInfo = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        LedgerAmount(
+          amount == null
+              ? '${member.name}的收款資料'
+              : '轉給${member.name} ${Money.format(amount!)}',
+        ),
+        const SizedBox(height: 6),
+        RecipientTransferActions(
+          key: ValueKey((member.id, amount)),
+          name: member.name,
+          amount: amount,
+          friendId: member.friendId,
+        ),
+      ],
+    );
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              '${widget.member.name}的收款資料',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              bankCode != null && lastFour != null
-                  ? '${bankLabel(bankCode)} · 末四碼 $lastFour'
-                  : '尚未儲存收款帳號',
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                if (friend != null && lastFour != null)
-                  OutlinedButton.icon(
-                    onPressed: busy ? null : () => copy(friend.id),
-                    icon: const Icon(Icons.copy),
-                    label: const Text('複製收款帳號'),
-                  ),
-                CopyTransferButton(
-                  key: ValueKey(widget.amount),
-                  name: widget.member.name,
-                  amount: widget.amount,
-                  friend: friend,
-                ),
-              ],
-            ),
-            const BankOpenActions(),
-            if (status != null)
-              Semantics(liveRegion: true, child: Text(status!)),
+            transferInfo,
+            BankOpenActions(transferInfo: transferInfo),
             const SizedBox(height: 6),
             const Text('實際轉帳後，再於下方儲存還款紀錄。'),
           ],

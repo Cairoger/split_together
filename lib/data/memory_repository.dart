@@ -20,11 +20,7 @@ class MemorySplitRepository extends LedgerRepository {
     hasSeenExampleResult: _hasSeenExampleResult,
     bankApp: _bankApp,
     favoriteBankIds: _favorites,
-    quickMeals: _quickMeals.values.toList()
-      ..sort((a, b) {
-        final byDate = b.createdAt.compareTo(a.createdAt);
-        return byDate != 0 ? byDate : b.id.compareTo(a.id);
-      }),
+    quickMeals: _quickMeals.values,
     friends: [
       for (final f in _friends.values)
         SavedFriend(
@@ -101,7 +97,7 @@ class MemorySplitRepository extends LedgerRepository {
     for (final id in meal.people.keys.where(meal.needsSavedFriend)) {
       _activeFriend(id);
     }
-    _quickMeals[meal.id] = meal.withPersonalExpenseRecorded(false);
+    _quickMeals[meal.id] = meal.firstSavedNow();
   }
 
   @override

@@ -119,6 +119,8 @@ void main() {
         await _enter(tester, 'meal-change-amount-$self', '1');
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
+        expect(find.text('這餐還沒儲存'), findsOneWidget);
+        await _tap(tester, find.text('放棄修改'));
         expect(summary, findsOneWidget);
         final unchanged = (await repo.load()).quickMeals.single;
         expect(unchanged.sameContents(data.quickMeals.single), isTrue);
