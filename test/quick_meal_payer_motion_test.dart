@@ -47,6 +47,8 @@ Future<void> _addPayer(WidgetTester tester, String id) async {
   await tester.pump();
   await tester.tap(_payer(id));
   await tester.pump();
+  await tester.tap(_key('meal-confirm-payers'));
+  await tester.pump();
 }
 
 double _visibleHeight(WidgetTester tester, String id) {

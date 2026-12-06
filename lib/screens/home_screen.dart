@@ -302,33 +302,33 @@ class _Summary extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('我的淨餘額'),
-            LedgerAmount(
-              '${net < 0
-                  ? '−'
-                  : net > 0
-                  ? '+'
-                  : ''}${Money.format(net.abs())}',
-              prominent: true,
-              color: balanceColor(colors, net),
-            ),
-            const Divider(height: 24),
             Wrap(
               spacing: 32,
               runSpacing: 8,
               children: [
                 _Metric(
-                  '總應收',
-                  totals.receivable,
-                  balanceColor(colors, totals.receivable),
-                ),
-                _Metric(
                   '總應付',
                   totals.payable,
                   balanceColor(colors, -totals.payable),
                 ),
+                _Metric(
+                  '總應收',
+                  totals.receivable,
+                  balanceColor(colors, totals.receivable),
+                ),
               ],
             ),
+            const Divider(height: 24),
+            const Text('我的淨餘額'),
+            LedgerAmount.detail(
+              '${net < 0
+                  ? '−'
+                  : net > 0
+                  ? '+'
+                  : ''}${Money.format(net.abs())}',
+            ),
+            if (totals.payable > 0 && totals.receivable > 0)
+              const Text('各群組分開還款，應付和應收不會互相抵銷。'),
           ],
         ),
       ),
@@ -346,7 +346,7 @@ class _Metric extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Text(label, style: Theme.of(context).textTheme.labelMedium),
-      LedgerAmount(Money.format(amount), color: color),
+      LedgerAmount(Money.format(amount), prominent: true, color: color),
     ],
   );
 }

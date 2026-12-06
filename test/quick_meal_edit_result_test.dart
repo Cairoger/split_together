@@ -48,6 +48,100 @@ Future<void> submit(WidgetTester t) async {
 }
 
 void main() {
+  testWidgets('多人付款的編輯預覽與已儲存結果用同一句話說明找零，只標示拿到找零的人', (t) async {
+    final repo = MemorySplitRepository();
+    const id = 'change-preview';
+    final b = quickMealGuestId(id, 1),
+        c = quickMealGuestId(id, 2),
+        d = quickMealGuestId(id, 3);
+    final dinner = QuickMeal(
+      id: id,
+      createdAt: DateTime(2026, 12, 1),
+      total: 219600,
+      people: {self: '我', b: 'B', c: 'C', d: 'D'},
+      payments: {self: 60000, b: 160000},
+      changeReceived: {c: 400},
+    );
+    await repo.saveQuickMeal(dinner);
+    await launch(t, repo);
+    await tap(t, key('meal-history-$id'));
+    await tap(t, find.text('為什麼這樣轉？'));
+    const reason = r'自己的餐費 NT$549，加上拿到的找零 NT$4，共需補 NT$553';
+    Future<void> verifyRows() async {
+      await reveal(t, key('meal-share-$c'));
+      expect(find.text(reason), findsOneWidget);
+      expect(find.text(r'已付 NT$600 · 應收 NT$51'), findsOneWidget);
+      expect(find.text(r'已付 NT$1,600 · 應收 NT$1,051'), findsOneWidget);
+      expect(find.text(r'已付 NT$0 · 應付 NT$549'), findsOneWidget);
+      expect(find.textContaining(r'找零 NT$0'), findsNothing);
+    }
+
+    await verifyRows();
+    expect(find.textContaining(r'-NT$4'), findsNothing);
+    expect(find.textContaining(r'NT$549 ＋ NT$4 ＝ NT$553'), findsOneWidget);
+    expect(find.text(r'NT$553 − NT$4（先拿到的找零） ＝ NT$549'), findsOneWidget);
+    await tap(t, find.text('編輯這餐'));
+    await tap(t, key('meal-preview'));
+    await verifyRows();
+    expect((await repo.load()).quickMeals.single.sameContents(dinner), isTrue);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('更新總額或只改日期都可預覽最新清單，取消不複製也不分享', (t) async {
+    final repo = MemorySplitRepository();
+    const id = 'revised';
+    await repo.saveQuickMeal(
+      QuickMeal(
+        id: id,
+        createdAt: DateTime(2026, 3, 10),
+        total: 90000,
+        payerId: self,
+        people: {
+          self: '我',
+          quickMealGuestId(id, 1): '甲',
+          quickMealGuestId(id, 2): '乙',
+        },
+      ),
+    );
+    final messenger = t.binding.defaultBinaryMessenger;
+    const share = MethodChannel('split_together/meal_share');
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(share, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') calls.add(call.method);
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(share, null);
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+    await launch(t, repo);
+    await tap(t, key('meal-history-$id'));
+    for (final dateOnly in [false, true]) {
+      await tap(t, find.text('編輯這餐'));
+      if (dateOnly) {
+        await tap(t, key('meal-day'));
+        await t.tap(find.text('9'));
+        await t.tap(find.text('確定'));
+      } else {
+        await reveal(t, key('meal-amount'));
+        await t.enterText(key('meal-amount'), '990');
+      }
+      await t.pumpAndSettle();
+      await submit(t);
+      await tap(t, find.text('預覽新版'));
+      final updated = (await repo.load()).quickMeals.single;
+      expect(updated.shareText, contains(r'每人 NT$330'));
+      expect(updated.mealDate, DateTime(2026, 3, dateOnly ? 9 : 10));
+      expect(find.text(updated.shareText), findsOneWidget);
+      await tap(t, find.text('取消'));
+      expect(calls, isEmpty);
+    }
+  });
+
   testWidgets('從歷史改四元找零，回原結果應收從五十一變四十七，支出仍五百四十九', (t) async {
     final repo = MemorySplitRepository();
     const id = 'dinner';
@@ -115,7 +209,7 @@ void main() {
     expect(data.personalExpenses(original.createdAt).monthTotal, 54900);
     await tap(t, find.text('分享分帳清單'));
     await tap(t, find.text('開啟系統分享'));
-    await tap(t, find.text('複製清單'));
+    await tap(t, find.text('複製簡版清單'));
     expect(shared.single, latest.shareText);
     expect(copied.single, latest.shareText);
     expect(shared.single, contains(r'找零：我 NT$4'));

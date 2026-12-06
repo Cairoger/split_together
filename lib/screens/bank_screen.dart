@@ -262,6 +262,12 @@ class _RecipientTransferActionsState extends State<RecipientTransferActions> {
   bool busy = false;
   String? status;
 
+  bool _hasAccount(SavedFriend? friend) =>
+      friend?.bankCode != null && friend?.lastFour != null;
+
+  bool _includeAccount(SavedFriend? friend) =>
+      BankLauncher.android && _hasAccount(friend);
+
   Future<void> copy(SavedFriend? recipient, {required bool accountOnly}) async {
     final amount = widget.amount;
     if (busy || (!accountOnly && amount == null)) return;
@@ -276,11 +282,10 @@ class _RecipientTransferActionsState extends State<RecipientTransferActions> {
       // Read the full account only on explicit copy. Android uses a sensitive
       // clip for combined details. Other platforms retain their original flow.
       String? number;
-      if (accountOnly ||
-          (BankLauncher.android && recipient?.lastFour != null)) {
+      if (accountOnly || _includeAccount(recipient)) {
         number = await repo.readFriendAccount(recipient!.id);
         if (!mounted) return;
-        if (number == null) throw StateError('missing');
+        if (number == null || number.isEmpty) throw StateError('missing');
       }
       if (accountOnly) {
         await BankLauncher.copyAccount(number!);
@@ -309,7 +314,8 @@ class _RecipientTransferActionsState extends State<RecipientTransferActions> {
     final friend = AppScope.of(context).data.friends
         .where((f) => f.id == widget.friendId)
         .firstOrNull;
-    final hasAccount = friend?.bankCode != null && friend?.lastFour != null;
+    final hasAccount = _hasAccount(friend);
+    final includeAccount = _includeAccount(friend);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -318,7 +324,8 @@ class _RecipientTransferActionsState extends State<RecipientTransferActions> {
               ? '${bankLabel(friend!.bankCode!)} · 末四碼 ${friend.lastFour}'
               : '尚未儲存收款帳號',
         ),
-        if (BankLauncher.android && hasAccount)
+        if (!hasAccount) const Text('轉帳前請向朋友確認收款帳號。'),
+        if (includeAccount)
           Text(
             '複製轉帳資訊會包含完整收款帳號，請留意剪貼簿。',
             style: Theme.of(context).textTheme.bodySmall,
@@ -332,14 +339,27 @@ class _RecipientTransferActionsState extends State<RecipientTransferActions> {
                   ? null
                   : () => copy(friend, accountOnly: false),
               icon: const Icon(Icons.copy_outlined),
-              label: Text('複製${widget.name}的轉帳資訊'),
+              label: Semantics(
+                hint: [
+                  if (widget.amount != null) Money.format(widget.amount!),
+                  if (includeAccount)
+                    '含${bankLabel(friend!.bankCode!)}帳號，末四碼 ${friend.lastFour}',
+                ].join('，'),
+                child: includeAccount
+                    ? Text('複製${widget.name}的轉帳資訊')
+                    : Text('複製姓名與金額', semanticsLabel: '複製${widget.name}的姓名與金額'),
+              ),
             ),
             if (hasAccount)
               TextButton.icon(
                 key: widget.accountKey,
                 onPressed: busy ? null : () => copy(friend, accountOnly: true),
                 icon: const Icon(Icons.copy),
-                label: Text('複製${widget.name}的收款帳號'),
+                label: Semantics(
+                  hint:
+                      '${bankLabel(friend!.bankCode!)}，末四碼 ${friend.lastFour}',
+                  child: Text('複製${widget.name}的收款帳號'),
+                ),
               ),
           ],
         ),

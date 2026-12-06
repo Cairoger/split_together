@@ -122,7 +122,7 @@ void main() {
         expect(cleared.recordedAsPersonalExpense, isTrue);
       });
 
-      test('防重只採首次儲存時間與穩定 ID，不看姓名、順序、建立時間或用餐日；編輯與重試不刷新時間', () async {
+      test('防重比對用餐日、首次儲存時間與穩定 ID，不看姓名、順序或建立時間；編輯與重試不刷新時間', () async {
         final b = await repo.createFriend('同名');
         final c = await repo.createFriend('同名');
         final d = await repo.createFriend('朋友');
@@ -170,6 +170,7 @@ void main() {
         expect(data.quickMeals.first.id, 'other');
         expect(data.lastSavedMeal!.savedAt, stamp);
         QuickMeal draft({
+          DateTime? day,
           String? receiver,
           String? payer,
           String? fourth,
@@ -177,12 +178,29 @@ void main() {
         }) => QuickMeal(
           id: 'new',
           createdAt: DateTime.utc(2030),
+          mealDate: day ?? DateTime(2019),
           total: 219600 + extra,
           people: {fourth ?? d: '改名', c: '同名', b: '同名', self: '我'},
           payments: {payer ?? b: 160000 + extra, self: 60000},
           changeReceived: {receiver ?? b: 400},
         );
         expect(data.recentDuplicate(draft(), now: stamp)?.id, original.id);
+        expect(
+          data.recentDuplicate(draft(day: DateTime(2019, 1, 2)), now: stamp),
+          isNull,
+        );
+        // 舊資料未指定日期，以建立時間的本地年月日與新草稿比對。
+        final legacy = data.quickMeals.first;
+        final explicit = QuickMeal(
+          id: 'new-same-day',
+          createdAt: DateTime(2030),
+          mealDate: legacy.createdAt.toLocal(),
+          total: legacy.total,
+          people: legacy.people,
+          payerId: self,
+        );
+        expect(legacy.explicitMealDate, isNull);
+        expect(data.recentDuplicate(explicit, now: stamp)?.id, legacy.id);
         expect(
           data
               .recentDuplicate(

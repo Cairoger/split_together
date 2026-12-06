@@ -135,6 +135,7 @@ void main() {
     await paste(bill, r'NT$2,196');
     await tap(key('meal-add-payer'));
     await tap(key('meal-payer-$me'));
+    await tap(key('meal-confirm-payers'));
     final first = key('meal-payer-amount-$me');
     final second = key('meal-payer-amount-$friend');
     await paste(first, '21,96');

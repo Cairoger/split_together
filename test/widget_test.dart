@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:split_together/app.dart';
+import 'package:split_together/data/ledger_backup.dart';
 import 'package:split_together/data/memory_repository.dart';
 import 'package:split_together/domain.dart';
 
@@ -120,6 +121,193 @@ Future<void> _record(
 }
 
 void main() {
+  testWidgets('分類僅篩明細，總額、比例和全組還款不變', (t) async {
+    final repo = MemorySplitRepository();
+    await repo.createGroup('週末', '旅遊', ['小林', '小安']);
+    await _owe(repo, '小林', '小安', 90000);
+    final g = (await repo.load()).groups.single;
+    final lin = g.members.singleWhere((m) => m.name == '小林');
+    final day = DateTime(2025);
+    await repo.saveExpense(
+      g.id,
+      Expense(
+        id: 'bus',
+        title: '公車',
+        amount: 30000,
+        payerId: lin.id,
+        method: SplitMethod.equal,
+        category: '交通',
+        spentAt: day,
+        note: '不放進還款清單',
+        createdAt: day,
+        updatedAt: day,
+        shares: {g.self.id: 30000},
+        inputs: const {},
+      ),
+    );
+    await _launch(t, repo);
+    await _tapText(t, '群組');
+    await _tapText(t, '週末');
+    await _tapText(t, '只看餐飲');
+    expect(find.text('餐費0'), findsOneWidget);
+    expect(find.text('公車'), findsNothing);
+    await _reveal(t, find.text(r'NT$1,200'));
+    await _reveal(t, find.text('75%'));
+    expect(find.text('25%'), findsOneWidget);
+    await _tapText(t, '全部分類');
+    await _reveal(t, find.text('公車'));
+    await _tapText(t, '只看餐飲');
+    await _tapText(t, '查看還款建議');
+    final mine = find.text(r'你 → 小安｜NT$300');
+    final other = find.text(r'小林 → 小安｜NT$600');
+    await _reveal(t, other);
+    expect(t.getTopLeft(mine).dy, lessThan(t.getTopLeft(other).dy));
+    await _reveal(t, find.text('我的轉帳'));
+    await _reveal(t, find.text('其他成員'));
+    await _tapText(t, '複製還款清單');
+    expect(
+      find.text('週末｜建議還款清單\n小林 → 小安　NT\$600\n我 → 小安　NT\$300'),
+      findsOneWidget,
+    );
+    await _tapText(t, '取消');
+    await _back(t);
+    expect(find.text('公車'), findsNothing);
+  });
+
+  testWidgets('淨額為零仍分列應收付，含舊封存群組且可預覽複製，不開放寫入', (t) async {
+    final old = MemorySplitRepository();
+    const name = '週末一起旅行用很長暱稱的小林';
+    await old.createGroup('舊帳', '聚餐', [name]);
+    await _owe(old, name, '我', 30000);
+    final g = (await old.load()).groups.single;
+    final archived = Ledger(
+      id: g.id,
+      name: g.name,
+      category: g.category,
+      archived: true,
+      createdAt: g.createdAt,
+      updatedAt: g.updatedAt,
+      members: g.members,
+      expenses: g.expenses,
+      repayments: g.repayments,
+    );
+    final repo = MemorySplitRepository();
+    await repo.restoreBackup(
+      LedgerBackup.fromData(
+        AppData(defaultName: '我', groups: [archived]),
+        DateTime.now(),
+      ),
+    );
+    final id = await repo.createGroup('新帳', '聚餐', ['小安']);
+    final active = (await repo.load()).groups.singleWhere(
+      (item) => item.id == id,
+    );
+    final other = active.members.singleWhere((m) => !m.isSelf);
+    final day = DateTime(2025);
+    await repo.saveExpense(
+      id,
+      Expense(
+        id: 'new',
+        title: '晚餐',
+        amount: 30000,
+        payerId: other.id,
+        method: SplitMethod.equal,
+        category: '餐飲',
+        spentAt: day,
+        note: '',
+        createdAt: day,
+        updatedAt: day,
+        shares: {active.self.id: 30000},
+        inputs: const {},
+      ),
+    );
+    await _launch(t, repo, size: const Size(320, 540), scale: 1.6);
+    await _tapText(t, '群組');
+    await _reveal(t, find.text('我的淨餘額'));
+    expect(find.text(r'NT$300'), findsNWidgets(2));
+    for (final label in ['總應收', '總應付']) {
+      expect(
+        t.getTopLeft(find.text(label)).dy,
+        lessThan(t.getTopLeft(find.text('我的淨餘額')).dy),
+      );
+    }
+    expect(find.text(r'NT$0'), findsOneWidget);
+    expect(find.textContaining('不會互相抵銷'), findsOneWidget);
+    await _tapText(t, '已封存');
+    await _tapText(t, '舊帳');
+    await _tapText(t, '建議怎麼轉帳');
+    await _reveal(t, find.text('$name → 你｜NT\$300'));
+    expect(find.text('登記已付款'), findsNothing);
+    final messenger = t.binding.defaultBinaryMessenger;
+    String? copied;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    const text = '舊帳｜建議還款清單\n$name → 我　NT\$300';
+    await _tapText(t, '複製還款清單');
+    expect(find.text(text), findsOneWidget);
+    expect(copied, isNull);
+    await _tapText(t, '確認複製');
+    expect(copied, text);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('實付 100 後只複製待還 200，取消不動剪貼簿，刪除紀錄後恢復 300', (t) async {
+    final repo = MemorySplitRepository();
+    await repo.setDefaultName('小宇');
+    await repo.createGroup('週五', '聚餐', ['小林']);
+    await _owe(repo, '小宇', '小林', 30000);
+    await _launch(t, repo);
+    await _tapText(t, '群組');
+    await _tapText(t, '週五');
+    await _tapText(t, '查看還款建議');
+    await _tapText(t, '登記已付款');
+    await _tap(t, find.textContaining('實際付款日　'));
+    final picker = t.widget<CalendarDatePicker>(
+      find.byType(CalendarDatePicker),
+    );
+    expect(shortDate(picker.lastDate), shortDate(DateTime.now()));
+    await _tapText(t, '取消');
+    await _enter(t, '還款金額', '100');
+    await _enter(t, '備註（選填）', '私下備註');
+    await _tapText(t, '儲存還款');
+    await _tapText(t, '確認記錄');
+    final messenger = t.binding.defaultBinaryMessenger;
+    final copied = <String>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    const text = '週五｜建議還款清單\n小宇 → 小林　NT\$200';
+    await _tapText(t, '複製還款清單');
+    expect(find.text(text), findsOneWidget);
+    await _tapText(t, '取消');
+    expect(copied, isEmpty);
+    await _tapText(t, '複製還款清單');
+    await _tapText(t, '確認複製');
+    expect(copied, [text]);
+    await _tapText(t, '刪除這筆紀錄');
+    expect(find.textContaining('小宇 → 小林　NT\$100'), findsOneWidget);
+    await _tapText(t, '取消');
+    await _reveal(t, find.text(r'你 → 小林｜NT$200'));
+    await _tapText(t, '刪除這筆紀錄');
+    await _tapText(t, '確認刪除');
+    await _reveal(t, find.text(r'你 → 小林｜NT$300'));
+    expect((await repo.load()).groups.single.repayments, isEmpty);
+    expect(copied, [text]);
+  });
+
   testWidgets('刪除前預覽從應收轉為應付，取消保留原帳，確認保留已還款', (t) async {
     final repo = MemorySplitRepository();
     await repo.createGroup('午餐帳本', '聚餐', ['小林']);
@@ -230,8 +418,12 @@ void main() {
     expect(after.expenseByCategory, before.expenseByCategory);
     expect(BalanceService.balances(after)[after.self.id], -20000);
     await _reveal(tester, find.textContaining(r'實付 NT$100　·'));
-    await _tap(tester, find.byTooltip('撤銷還款紀錄'));
-    await _tapText(tester, '撤銷紀錄');
+    await _tapText(tester, '刪除這筆紀錄');
+    expect(find.textContaining('不會撤回已完成的銀行轉帳或現金付款'), findsOneWidget);
+    await _tapText(tester, '取消');
+    expect((await repo.load()).groups.single.repayments.single.amount, 10000);
+    await _tapText(tester, '刪除這筆紀錄');
+    await _tapText(tester, '確認刪除');
     final restored = (await repo.load()).groups.single;
     expect(restored.repayments, isEmpty);
     expect(restored.expenseByCategory, before.expenseByCategory);
@@ -257,11 +449,14 @@ void main() {
       await tester.pumpAndSettle();
       await expectLater(repo.setArchived(id, true), throwsFormatException);
       await _tapText(tester, '查看還款建議');
+      await _reveal(tester, find.text('你已結清，其他成員仍有款項待還。'));
+      expect(find.text('所有帳目已結清'), findsNothing);
       await _record(tester, '小安', '小林', amount, remaining);
       if (remaining == '200') {
         await _reveal(tester, find.text(r'小安 → 小林｜NT$200'));
       } else {
         await _reveal(tester, find.text('所有帳目已結清'));
+        expect(find.text('複製還款清單'), findsNothing);
       }
       await _back(tester);
     }
@@ -655,6 +850,7 @@ void main() {
         () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
       );
       await _tapText(tester, '複製還款清單');
+      await _tapText(tester, '確認複製');
       expect(clipboard, '郊遊｜建議還款清單\n小安 → 我　NT\$217.50');
     },
   );

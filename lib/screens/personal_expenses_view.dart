@@ -31,7 +31,67 @@ class _PersonalExpensesViewState extends State<PersonalExpensesView> {
     setState(() => _selected = month);
   }
 
-  Widget _empty(List<QuickMeal> meals) {
+  Future<void> _pickMonth(DateTime month, List<QuickMeal> meals) async {
+    var year = month.year;
+    final years = <int>{
+      for (var y = 1900; y <= 2100; y++) y,
+      year,
+      for (final meal in meals) meal.mealDate.year,
+    }.toList()..sort();
+    final picked = await showDialog<DateTime>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          scrollable: true,
+          title: const Text('選擇年月'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DropdownButton<int>(
+                value: year,
+                isExpanded: true,
+                menuMaxHeight: 320,
+                itemHeight: null,
+                items: [
+                  for (final y in years)
+                    DropdownMenuItem(value: y, child: Text('$y 年')),
+                ],
+                onChanged: (y) {
+                  if (y != null) update(() => year = y);
+                },
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (var m = 1; m <= 12; m++)
+                    Semantics(
+                      selected: month.year == year && month.month == m,
+                      child: OutlinedButton(
+                        onPressed: () =>
+                            Navigator.pop(context, DateTime(year, m)),
+                        child: Text('$m 月'),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && picked != null) _select(picked);
+  }
+
+  Widget _empty(List<QuickMeal> meals, bool hasPending) {
     if (meals.isEmpty) {
       return EmptyCard(
         Icons.restaurant_outlined,
@@ -43,9 +103,10 @@ class _PersonalExpensesViewState extends State<PersonalExpensesView> {
         ),
       );
     }
-    final pending = meals.any(
-      (m) => m.selfShare > 0 && !m.recordedAsPersonalExpense,
-    );
+    final latestEligible = meals
+        .where((m) => m.selfShare > 0)
+        .firstOrNull
+        ?.mealDate;
     final latest = meals
         .where((m) => m.recordedAsPersonalExpense)
         .firstOrNull
@@ -53,17 +114,17 @@ class _PersonalExpensesViewState extends State<PersonalExpensesView> {
     return EmptyCard(
       Icons.receipt_long_outlined,
       '這個月還沒有支出紀錄',
-      pending
-          ? '有尚未記帳的聚餐。打開聚餐結果，點「記入我的支出」，餐費會列在用餐當月。'
-          : latest != null
-          ? '可用上方箭頭切換月份，或直接查看最近有餐費的月份。'
+      hasPending
+          ? '打開聚餐結果，點「記入我的支出」，餐費會列在用餐當月。'
+          : latestEligible != null
+          ? '點上方年月或用箭頭切換月份，查看其他月份的餐費。'
           : '目前沒有可記入的本人餐費。只有自己有分攤金額的聚餐才能記入。',
       action: Wrap(
         alignment: WrapAlignment.center,
         spacing: 8,
         runSpacing: 8,
         children: [
-          if (pending || latest == null)
+          if (hasPending || latest == null)
             OutlinedButton(
               onPressed: () =>
                   openPage<void>(context, const QuickMealHistoryScreen()),
@@ -86,6 +147,7 @@ class _PersonalExpensesViewState extends State<PersonalExpensesView> {
     final month = _selected ?? current;
     final data = AppScope.of(context).data;
     final expenses = data.personalExpenses(month, monthOnly: true);
+    final pendingCount = _pendingMeals(data.quickMeals, month).length;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return PageBody(
@@ -99,10 +161,16 @@ class _PersonalExpensesViewState extends State<PersonalExpensesView> {
               icon: const Icon(Icons.chevron_left),
             ),
             Expanded(
-              child: Text(
-                '${month.year} 年 ${month.month} 月',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.titleMedium,
+              child: Tooltip(
+                message: '選擇年月',
+                child: TextButton(
+                  onPressed: () => _pickMonth(month, data.quickMeals),
+                  child: Text(
+                    '${month.year} 年 ${month.month} 月',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ),
               ),
             ),
             IconButton(
@@ -143,8 +211,17 @@ class _PersonalExpensesViewState extends State<PersonalExpensesView> {
             ),
           ),
         ),
+        if (pendingCount > 0)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () =>
+                  openPage<void>(context, _PendingMealsScreen(month: month)),
+              child: Text('這個月有 $pendingCount 餐尚未記入｜查看'),
+            ),
+          ),
         const SectionTitle('當月支出明細'),
-        if (expenses.meals.isEmpty) _empty(data.quickMeals),
+        if (expenses.meals.isEmpty) _empty(data.quickMeals, pendingCount > 0),
         for (final meal in expenses.meals)
           Card(
             child: ListTile(
@@ -165,6 +242,42 @@ class _PersonalExpensesViewState extends State<PersonalExpensesView> {
             ),
           ),
       ],
+    );
+  }
+}
+
+Iterable<QuickMeal> _pendingMeals(List<QuickMeal> meals, DateTime month) =>
+    meals.where(
+      (meal) =>
+          meal.selfShare > 0 &&
+          !meal.recordedAsPersonalExpense &&
+          meal.mealDate.year == month.year &&
+          meal.mealDate.month == month.month,
+    );
+
+class _PendingMealsScreen extends StatelessWidget {
+  const _PendingMealsScreen({required this.month});
+  final DateTime month;
+
+  @override
+  Widget build(BuildContext context) {
+    final meals = _pendingMeals(
+      AppScope.of(context).data.quickMeals,
+      month,
+    ).toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text('尚未記入的餐費')),
+      body: PageBody(
+        children: [
+          SectionTitle('${month.year} 年 ${month.month} 月'),
+          if (meals.isEmpty)
+            const Text('這個月沒有尚未記入的餐費。')
+          else
+            const Text('點選一餐查看結果，再決定是否「記入我的支出」。'),
+          for (final meal in meals)
+            QuickMealHistoryTile(key: ValueKey(meal.id), meal: meal),
+        ],
+      ),
     );
   }
 }

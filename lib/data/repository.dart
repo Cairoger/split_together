@@ -397,6 +397,7 @@ abstract class LedgerRepository implements SplitRepository {
         if (g.repayments.any((r) => r.id == repayment.id)) {
           throw const FormatException('這筆還款已經記錄');
         }
+        validateNewRepaymentDate(repayment.paidAt, DateTime.now());
         _validateRepaymentAmount(repayment.amount, _repaymentLimit(g, repayment));
         return _updated(
           g,
@@ -441,6 +442,17 @@ abstract class LedgerRepository implements SplitRepository {
           repayments: g.repayments.where((r) => r.id != repaymentId).toList(),
         );
       });
+}
+
+// 僅在新增還款時檢查本機日曆日。還原與金額更正保留原始日期。
+void validateNewRepaymentDate(DateTime paidAt, DateTime now) {
+  final paid = paidAt.toLocal();
+  final today = now.toLocal();
+  final paymentDay = DateTime(paid.year, paid.month, paid.day);
+  final currentDay = DateTime(today.year, today.month, today.day);
+  if (paymentDay.isAfter(currentDay)) {
+    throw const FormatException('實際付款日不能晚於今天。');
+  }
 }
 
 // 付款日期可回填。建立時間相同時依 ID 升冪，與 SQLite 的同時紀錄順序一致。

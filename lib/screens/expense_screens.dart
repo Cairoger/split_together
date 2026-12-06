@@ -20,9 +20,11 @@ class LedgerDateField extends StatelessWidget {
     required this.label,
     required this.date,
     required this.onChanged,
+    this.throughToday = false,
   });
 
   final String label;
+  final bool throughToday;
   final DateTime date;
   final ValueChanged<DateTime>? onChanged;
 
@@ -36,15 +38,14 @@ class LedgerDateField extends StatelessWidget {
       onPressed: changed == null
           ? null
           : () async {
+              final lastDate = throughToday
+                  ? DateTime.now()
+                  : DateTime(local.year > 2100 ? local.year : 2100, 12, 31);
               final picked = await showDatePicker(
                 context: context,
-                initialDate: local,
+                initialDate: local.isAfter(lastDate) ? lastDate : local,
                 firstDate: DateTime(local.year < 1900 ? local.year : 1900),
-                lastDate: DateTime(
-                  local.year > 2100 ? local.year : 2100,
-                  12,
-                  31,
-                ),
+                lastDate: lastDate,
                 helpText: '選擇$label',
                 cancelText: '取消',
                 confirmText: '確定',

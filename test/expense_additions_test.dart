@@ -116,8 +116,10 @@ void main() {
     expect(BalanceService.balances(copy), BalanceService.balances(saved));
     for (final change in <void Function(Map<String, dynamic>)>[
       (doc) => doc['version'] = 3,
-      (doc) =>
-          doc['data']['groups'][0]['expenses'][0]['inputs'][people[1]] = 20002,
+      // 改動整輪平分的金額，確保份額一定改變。只加 1 分可能剛好抵銷
+      // 該成員原本分到的尾差，導致測試結果取決於隨機產生的成員 ID。
+      (doc) => doc['data']['groups'][0]['expenses'][0]['inputs'][people[1]] =
+          extras[people[1]]! + people.length,
       (doc) => doc['data']['groups'][0]['expenses'][0]['inputs']['unknown'] = 1,
     ]) {
       final doc = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;

@@ -58,6 +58,7 @@ void main() {
       expect(_key('meal-payer-amount-$self'), findsNothing);
       await _tap(tester, find.text('新增付款人'));
       await _tap(tester, _key('meal-payer-$ming'));
+      await _tap(tester, _key('meal-confirm-payers'));
       await _enter(tester, 'meal-payer-amount-$self', '600');
       await _enter(tester, 'meal-payer-amount-$ming', '1600');
       expect(find.text(r'找零 NT$4'), findsOneWidget);
@@ -95,11 +96,12 @@ void main() {
       expect(expenses.meals.single.id, saved.id);
 
       if (other > 0) {
+        expect(saved.balances[an], -55300);
         await _tap(tester, find.text('實付與找零明細'));
         expect(
           find.descendant(
             of: _key('meal-share-$an'),
-            matching: find.textContaining(r'應付 NT$553'),
+            matching: find.text(r'自己的餐費 NT$549，加上拿到的找零 NT$4，共需補 NT$553'),
           ),
           findsOneWidget,
         );

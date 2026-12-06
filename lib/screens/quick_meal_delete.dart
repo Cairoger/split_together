@@ -104,6 +104,8 @@ class _DeleteMealDialogState extends State<_DeleteMealDialog> {
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),
+            const SizedBox(height: 8),
+            const Text('這只會刪除手機上的紀錄，已分享的分帳清單不會撤回。'),
             const Text('刪除後無法復原。其他聚餐、常用朋友和群組帳目會保留。'),
             const SizedBox(height: 16),
             Text('出席　${meal.people.values.join('、')}'),

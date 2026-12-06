@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:split_together/data/ledger_backup.dart';
 import 'package:split_together/data/memory_repository.dart';
 import 'package:split_together/data/repository.dart';
 import 'package:split_together/data/sqlite_repository.dart';
@@ -70,6 +71,89 @@ class _FailOnce extends MemorySplitRepository {
 
 void main() {
   sqfliteFfiInit();
+  test('舊備份含晚於今天的付款日期仍可還原，更正金額保留日期', () async {
+    final g = await seed(MemorySplitRepository());
+    final future = DateTime.now().toUtc().add(const Duration(days: 7));
+    final receipt = Repayment(
+      id: 'old',
+      fromId: g.members.singleWhere((m) => !m.isSelf).id,
+      toId: g.self.id,
+      amount: 10000,
+      paidAt: future,
+      note: '舊帳',
+      createdAt: day,
+    );
+    final old = Ledger(
+      id: g.id,
+      name: g.name,
+      category: g.category,
+      archived: false,
+      createdAt: g.createdAt,
+      updatedAt: g.updatedAt,
+      members: g.members,
+      expenses: g.expenses,
+      repayments: [receipt],
+    );
+    final repo = MemorySplitRepository();
+    await repo.restoreBackup(
+      LedgerBackup.fromData(AppData(defaultName: '我', groups: [old]), day),
+    );
+    final saved = (await repo.load()).groups.single.repayments.single;
+    expect(saved.paidAt.toUtc(), future);
+    await repo.correctRepayment(g.id, saved, 5000);
+    final corrected = (await repo.load()).groups.single.repayments.single;
+    expect(corrected.amount, 5000);
+    expect(corrected.paidAt.toUtc(), future);
+  });
+  test('新增還款用本機日界，UTC 同日跨過台灣午夜仍算明天', () {
+    final midnight = DateTime(2026, 12, 1);
+    final before = midnight.subtract(const Duration(milliseconds: 1));
+    expect(
+      () => validateNewRepaymentDate(midnight.toUtc(), before.toUtc()),
+      throwsFormatException,
+    );
+    validateNewRepaymentDate(
+      DateTime(2026, 12, 1, 23, 59).toUtc(),
+      midnight.toUtc(),
+    );
+    validateNewRepaymentDate(before.toUtc(), midnight);
+    if (midnight.timeZoneOffset == const Duration(hours: 8)) {
+      expect(midnight.toUtc(), DateTime.utc(2026, 11, 30, 16));
+      expect(before.toUtc().day, midnight.toUtc().day);
+    }
+  });
+
+  for (final sqlite in [false, true]) {
+    test('${sqlite ? 'SQLite' : '記憶體'}拒絕明天的還款且不寫入，昨天可補登', () async {
+      final SplitRepository repo = sqlite
+          ? SqliteSplitRepository(
+              factory: databaseFactoryFfi,
+              path: inMemoryDatabasePath,
+            )
+          : MemorySplitRepository();
+      addTearDown(repo.close);
+      final g = await seed(repo);
+      final now = DateTime.now();
+      Repayment receipt(int day) => Repayment(
+        id: 'receipt',
+        fromId: g.members.singleWhere((m) => !m.isSelf).id,
+        toId: g.self.id,
+        amount: 10000,
+        paidAt: DateTime(now.year, now.month, now.day + day).toUtc(),
+        note: '',
+        createdAt: now.toUtc(),
+      );
+      await expectLater(
+        repo.addRepayment(g.id, receipt(1)),
+        throwsFormatException,
+      );
+      expect((await repo.load()).groups.single.repayments, isEmpty);
+      await repo.addRepayment(g.id, receipt(-1));
+      final saved = (await repo.load()).groups.single;
+      expect(saved.repayments.single.paidAt.toUtc(), receipt(-1).paidAt);
+      expect(BalanceService.balances(saved)[g.self.id], 20000);
+    });
+  }
   for (final sqlite in [false, true]) {
     test(
       '${sqlite ? 'SQLite' : '記憶體'}依登記時間與穩定 ID 決定最後一筆，拒絕舊表單、超額及封存修改',
@@ -230,7 +314,13 @@ void main() {
     expect((await repo.load()).groups.single.repayments.single.amount, 25000);
     await tap('確認更正');
     expect((await repo.load()).groups.single.repayments.single.amount, 20000);
-    expect(find.text(r'小林 → 你｜NT$100'), findsOneWidget);
+    final suggestion = find.text(r'小林 → 你｜NT$100');
+    await t.scrollUntilVisible(
+      suggestion,
+      100,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(suggestion, findsOneWidget);
     expect(t.takeException(), isNull);
   });
 }

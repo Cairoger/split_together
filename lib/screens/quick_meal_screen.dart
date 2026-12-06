@@ -53,7 +53,23 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
   bool _usedLastAttendees = false;
   String? _lastAttendeesNotice;
   bool _payerWasRemoved = false;
-  bool _addingPayer = false;
+  Set<String>? _pendingPayers;
+  final _billSection = GlobalKey();
+  final _attendanceSection = GlobalKey();
+  final _payerSection = GlobalKey();
+  final _payerSelection = GlobalKey();
+  final _changeSection = GlobalKey();
+  final _payerRows = <String, GlobalKey>{};
+  Map<String, GlobalKey>? _changeRows;
+
+  void _goTo(GlobalKey target) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final anchor = target.currentContext;
+      if (anchor != null) Scrollable.ensureVisible(anchor);
+    });
+  }
+
   bool _editedAmount = false;
   bool _saving = false;
   bool _confirming = false;
@@ -126,7 +142,23 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     });
   }
 
-  void _selectAttendee(String id, bool selected) {
+  Future<void> _selectAttendee(
+    String id,
+    bool selected,
+    Map<String, String> attending,
+  ) async {
+    if (!selected) {
+      final effects = _cash.removalEffects(id, _amount.text, attending);
+      if (effects.isNotEmpty) {
+        final accepted = await confirmAction(
+          context,
+          '移除${attending[id]}的出席？',
+          effects.join('\n'),
+          '確認移除',
+        );
+        if (!mounted || !accepted) return;
+      }
+    }
     _billFocus.unfocus();
     setState(() {
       _lastAttendeesNotice = null;
@@ -134,12 +166,14 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
         _attendees.add(id);
       } else {
         _attendees.remove(id);
-        _cash.selectReceiver(id, false);
-        _addingPayer = false;
-        if (_cash.payers.containsKey(id)) {
-          _cash.selectPayer(id, false);
-          _payerWasRemoved = _cash.payers.isEmpty;
-          _cash.clearUnneededChange(_amount.text);
+        _pendingPayers?.remove(id);
+        final wasPayer = _cash.payers.containsKey(id);
+        _cash.removeAttendee(id, _amount.text);
+        if (_cash.payers.isEmpty) {
+          _pendingPayers = null;
+          if (wasPayer) _payerWasRemoved = true;
+        } else if (_attendees.length == _cash.payers.length) {
+          _pendingPayers = null;
         }
       }
       _saveError = null;
@@ -158,13 +192,14 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     _billFocus.unfocus();
     _editCash(() {
       _cash.selectPayer(id, selected);
-      _addingPayer = false;
+      _pendingPayers = null;
       _payerWasRemoved = false;
     });
   }
 
   Widget _payerChoices(Map<String, String> candidates) {
     final firstPayer = _cash.payers.isEmpty;
+    final pending = _pendingPayers;
     return TextFieldTapRegion(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -176,22 +211,52 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
               key: const ValueKey('meal-add-payer'),
               onPressed: _saving || candidates.isEmpty
                   ? null
-                  : () => setState(() => _addingPayer = !_addingPayer),
-              icon: Icon(_addingPayer ? Icons.close : Icons.add),
-              label: Text(_addingPayer ? '取消新增' : '新增付款人'),
+                  : () => setState(
+                      () =>
+                          _pendingPayers = pending == null ? <String>{} : null,
+                    ),
+              icon: Icon(pending != null ? Icons.close : Icons.add),
+              label: Text(pending != null ? '取消新增' : '新增付款人'),
             ),
-          if (firstPayer || _addingPayer)
+          if (pending != null) const Text('可勾選多位，確認後才加入付款人。'),
+          if (firstPayer || pending != null)
             for (final person in candidates.entries)
               CheckboxListTile(
                 key: ValueKey('meal-payer-${person.key}'),
                 controlAffinity: ListTileControlAffinity.leading,
                 contentPadding: EdgeInsets.zero,
                 title: _CashName(person.value),
-                value: false,
+                value: pending?.contains(person.key) ?? false,
                 onChanged: _saving
                     ? null
-                    : (_) => _selectPayer(person.key, true),
+                    : (yes) {
+                        if (pending == null) {
+                          _selectPayer(person.key, true);
+                        } else {
+                          setState(() {
+                            if (yes!) {
+                              pending.add(person.key);
+                            } else {
+                              pending.remove(person.key);
+                            }
+                          });
+                        }
+                      },
               ),
+          if (pending != null)
+            OutlinedButton(
+              key: const ValueKey('meal-confirm-payers'),
+              onPressed: pending.isEmpty || _saving
+                  ? null
+                  : () => _editCash(() {
+                      for (final id in pending.where(candidates.containsKey)) {
+                        _cash.selectPayer(id, true);
+                      }
+                      _pendingPayers = null;
+                      _payerWasRemoved = false;
+                    }),
+              child: const Text('確認加入付款人'),
+            ),
         ],
       ),
     );
@@ -221,7 +286,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     _editCash(() {
       final draft = _cash.payers.remove(id)!;
       _cash.payers[replacement] = draft;
-      _addingPayer = false;
+      _pendingPayers = null;
     });
   }
 
@@ -293,7 +358,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
             selected: selected,
             onSelected: _saving
                 ? null
-                : (yes) => _selectAttendee(person.key, yes),
+                : (yes) => _selectAttendee(person.key, yes, attending),
           ),
       ],
     );
@@ -426,7 +491,9 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
         children: [
           Text(r'四人聚餐，帳單 NT$2,196，每人分攤 NT$549。'),
           SectionTitle('先填實際交給店家的錢'),
-          Text(r'選自己先付，再點「新增付款人」選阿明。你交 NT$600，阿明交 NT$1,600，合計 NT$2,200。'),
+          Text(
+            r'選自己先付，再點「新增付款人」，勾選阿明並確認加入。你交 NT$600，阿明交 NT$1,600，合計 NT$2,200。',
+          ),
           SectionTitle(r'找零 NT$4 給了誰？'),
           Text(r'選實際拿到找零的人。即使小安沒有先付，也可以選小安，他會自動帶入 NT$4。多人分拿時，分別填入各自拿到的金額。'),
         ],
@@ -475,7 +542,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
         content: Text(
           '${previous.displayTitle} · ${shortDate(previous.mealDate)}\n'
           '${Money.format(previous.total)} · ${previous.people.length} 人平分\n\n'
-          '最近 5 分鐘內有一餐的出席者、總額、交付及找零都相同。查看原紀錄後，這份草稿會保留。',
+          '最近 5 分鐘內有一餐的用餐日、出席者、總額、交付及找零都相同。查看原紀錄後，這份草稿會保留。',
         ),
         actions: [
           TextButton(
@@ -688,14 +755,76 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     final change = _cash.change(changeDue);
     final showChange = changeDue > 0;
     final unassigned = changeDue - change.sum;
-    final missing = [
-      if (total == null) '有效的帳單總額',
-      if (attending.length < 2) '至少兩位出席者',
-      if (_cash.payers.isEmpty) '至少一位付款人',
-    ];
+    // 淡出的舊找零區仍在畫面上，重新展開時要用新的定位點。
+    if (showChange) {
+      _changeRows ??= <String, GlobalKey>{};
+    } else {
+      _changeRows = null;
+    }
+    for (final id in attending.keys) {
+      _payerRows.putIfAbsent(id, () => GlobalKey());
+      _changeRows?.putIfAbsent(id, () => GlobalKey());
+    }
+    ({String message, String section, GlobalKey target})? firstIssue() {
+      if (total == null) {
+        return (message: '請輸入有效的帳單總額', section: '帳單', target: _billSection);
+      }
+      if (attending.length < 2) {
+        return (
+          message: '請至少選兩位出席者',
+          section: '出席',
+          target: _attendanceSection,
+        );
+      }
+      if (_cash.payers.isEmpty) {
+        return (message: '請選擇付款人', section: '付款', target: _payerSection);
+      }
+      for (final id in attending.keys) {
+        if (paid.errors.containsKey(id)) {
+          return (
+            message: '請填妥${attending[id]}的交付金額',
+            section: '付款',
+            target: _payerRows[id]!,
+          );
+        }
+      }
+      if (_pendingPayers?.isNotEmpty ?? false) {
+        return (message: '請確認或取消新增付款人', section: '付款', target: _payerSelection);
+      }
+      if (difference != null && difference < 0) {
+        return (
+          message: '交付還差 ${Money.format(-difference)}',
+          section: '付款',
+          target: _payerSection,
+        );
+      }
+      for (final id in attending.keys) {
+        if (change.errors.containsKey(id)) {
+          return (
+            message: '請填妥${attending[id]}的找零金額',
+            section: '找零',
+            target: _changeRows![id]!,
+          );
+        }
+      }
+      if (unassigned != 0) {
+        return (
+          message: unassigned > 0
+              ? '還有 ${Money.format(unassigned)} 找零未分配'
+              : '找零超出 ${Money.format(-unassigned)}',
+          section: '找零',
+          target: _changeSection,
+        );
+      }
+      return null;
+    }
+
+    final issue = firstIssue();
     final original = widget.originalMeal;
     QuickMeal? preview;
-    if (missing.isEmpty &&
+    if (total != null &&
+        attending.length >= 2 &&
+        _cash.payers.isNotEmpty &&
         paid.errors.isEmpty &&
         difference != null &&
         difference >= 0 &&
@@ -706,7 +835,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
               id: _draftId,
               createdAt: _createdAt,
               mealDate: _mealDay,
-              total: total!,
+              total: total,
               payments: paid.amounts,
               changeReceived: change.amounts,
               people: attending,
@@ -714,7 +843,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
           : original.edited(
               mealDate: _mealDay,
               title: _title.text.trim(),
-              total: total!,
+              total: total,
               payments: paid.amounts,
               changeReceived: change.amounts,
               people: attending,
@@ -752,13 +881,24 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
               ),
             ),
           ),
+        if (!_conflict && issue != null)
+          Semantics(
+            liveRegion: true,
+            child: TextButton(
+              onPressed: _saving ? null : () => _goTo(issue.target),
+              child: Text(
+                '${issue.message}｜前往${issue.section}',
+                key: const ValueKey('meal-missing'),
+              ),
+            ),
+          ),
         FilledButton(
           key: const ValueKey('meal-save'),
           onPressed: _saving
               ? null
               : _conflict
               ? () => _leave(dirty: dirty, viewLatest: true)
-              : preview == null
+              : preview == null || issue != null
               ? null
               : () => _save(preview!),
           child: Text(
@@ -801,21 +941,34 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
             // 極矮的鍵盤可視區讓按鈕一起捲動，保留欄位與提示的操作空間。
             final pinButton =
                 !keyboardOpen &&
+                (issue == null || issue.message.length <= 24) &&
                 constraints.maxHeight >=
                     120 +
-                        MediaQuery.textScalerOf(context)
-                            .scale(_saveError == null && !_conflict ? 48 : 144);
+                        MediaQuery.textScalerOf(context).scale(
+                          (_saveError == null && !_conflict ? 48.0 : 144.0) +
+                              (issue == null ? 0 : 96),
+                        );
             final padding = MediaQuery.paddingOf(context);
             final wide =
                 !keyboardOpen &&
                 constraints.maxWidth - padding.horizontal >= 960 &&
                 constraints.maxHeight - padding.bottom >= 540 &&
                 MediaQuery.textScalerOf(context).scale(16) <= 20;
+            // 保持畫面外欄位的定位點，讓「前往」能直接捲到第一個缺項。
+            Widget formBody({required List<Widget> children}) => PageBody(
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: children,
+                ),
+              ],
+            );
             final form = Column(
               children: [
                 Expanded(
-                  child: PageBody(
+                  child: formBody(
                     children: [
+                      SizedBox(key: _billSection),
                       TextField(
                         key: const ValueKey('meal-amount'),
                         controller: _amount,
@@ -872,6 +1025,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                           onChanged: (_) => setState(() {}),
                         ),
                       ],
+                      SizedBox(key: _attendanceSection),
                       TextFieldTapRegion(
                         child: Wrap(
                           alignment: WrapAlignment.spaceBetween,
@@ -924,7 +1078,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         spacing: 8,
                         children: [
-                          const SectionTitle('誰先付？'),
+                          SectionTitle('誰先付？', key: _payerSection),
                           TextButton.icon(
                             onPressed: _saving ? null : _showCashExample,
                             icon: const Icon(Icons.help_outline),
@@ -942,6 +1096,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                             _CashPeople(
                               key: const ValueKey('meal-payers'),
                               onPaymentsDone: _showPaymentSummary,
+                              rowKeys: _payerRows,
                               people: attending,
                               drafts: _cash.payers,
                               errors: paid.errors,
@@ -955,6 +1110,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                               onAmount: (id, value) =>
                                   _editCash(() => _cash.payers[id] = value),
                             ),
+                            SizedBox(key: _payerSelection),
                             _payerChoices(candidates),
                             if (total != null && _cash.payers.length > 1)
                               Card(
@@ -1005,6 +1161,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                               ),
                           ],
                         ),
+                        SizedBox(key: _changeSection),
                         _CashReveal(
                           key: const ValueKey('meal-change-reveal'),
                           child: showChange
@@ -1015,6 +1172,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                                     const SectionTitle('誰拿了找零？'),
                                     _CashPeople(
                                       people: attending,
+                                      rowKeys: _changeRows,
                                       drafts: _cash.receivers,
                                       errors: change.errors,
                                       isChange: true,
@@ -1059,14 +1217,6 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                           ),
                         ),
                       const SizedBox(height: 12),
-                      if (missing.isNotEmpty)
-                        Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            '還需要${missing.join('、')}。',
-                            key: const ValueKey('meal-missing'),
-                          ),
-                        ),
                       if (!wide && preview != null)
                         ExpansionTile(
                           key: const ValueKey('meal-preview'),

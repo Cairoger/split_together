@@ -211,6 +211,7 @@ class AppData {
           stamp.isAfter(end) ||
           meal.id == draft.id ||
           meal._hasGuest ||
+          meal.mealDate != draft.mealDate ||
           !draft._matchesCash(meal)) {
         continue;
       }

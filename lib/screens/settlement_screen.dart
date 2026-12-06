@@ -33,6 +33,8 @@ class _SettlementScreenState extends State<SettlementScreen> {
       for (final t in suggestions)
         '${_direction(group, t.fromId, t.toId)}　${Money.format(t.amount)}',
     ].join('\n');
+    final confirmed = await confirmAction(context, '預覽全組還款清單', text, '確認複製');
+    if (!confirmed || !mounted) return;
     try {
       await Clipboard.setData(ClipboardData(text: text));
       if (mounted) {
@@ -55,9 +57,10 @@ class _SettlementScreenState extends State<SettlementScreen> {
       final direction = _direction(group, payment.fromId, payment.toId);
       if (!await confirmAction(
             context,
-            '撤銷還款紀錄',
-            '確定撤銷「$direction　${Money.format(payment.amount)}」？餘額會重新計算；如需更正，可再次記錄還款。',
-            '撤銷紀錄',
+            '刪除這筆還款紀錄？',
+            '$direction　${Money.format(payment.amount)}\n'
+                '刪除後會重新計算群組餘額與轉帳建議，不會撤回已完成的銀行轉帳或現金付款。',
+            '確認刪除',
           ) ||
           !mounted) {
         return;
@@ -125,6 +128,21 @@ class _SettlementScreenState extends State<SettlementScreen> {
     final balances = details.map((id, item) => MapEntry(id, item.net));
     String name(String id) => id == group.self.id ? '你' : group.member(id).name;
     final suggestions = SettlementService.suggest(balances);
+    final mine = <Transfer>[];
+    final others = <Transfer>[];
+    for (final t in suggestions) {
+      final involvesMe = t.fromId == group.self.id || t.toId == group.self.id;
+      (involvesMe ? mine : others).add(t);
+    }
+    Widget suggestion(Transfer t) => _Suggestion(
+      key: ValueKey((t.fromId, t.toId)),
+      from: name(t.fromId),
+      to: name(t.toId),
+      amount: t.amount,
+      payable: -balances[t.fromId]!,
+      receivable: balances[t.toId]!,
+      onRecord: group.archived ? null : () => _form(t),
+    );
     final saved = group.repayments
         .where((r) => r.id == _lastSavedId)
         .firstOrNull;
@@ -174,16 +192,15 @@ class _SettlementScreenState extends State<SettlementScreen> {
             )
           else ...[
             const Text('這是轉帳建議，還沒付款'),
-            for (final t in suggestions)
-              _Suggestion(
-                key: ValueKey((t.fromId, t.toId)),
-                from: name(t.fromId),
-                to: name(t.toId),
-                amount: t.amount,
-                payable: -balances[t.fromId]!,
-                receivable: balances[t.toId]!,
-                onRecord: group.archived ? null : () => _form(t),
-              ),
+            const SectionTitle('我的轉帳'),
+            if (mine.isEmpty)
+              const Text('你已結清，其他成員仍有款項待還。')
+            else
+              ...mine.map(suggestion),
+            if (others.isNotEmpty) ...[
+              const SectionTitle('其他成員'),
+              ...others.map(suggestion),
+            ],
             const SizedBox(height: 8),
             if (!group.archived)
               TextButton.icon(
@@ -240,16 +257,19 @@ class _SettlementScreenState extends State<SettlementScreen> {
                         if (payment.note.isNotEmpty) payment.note,
                       ].join('\n'),
                     ),
-                    trailing: group.archived
-                        ? null
-                        : IconButton(
-                            tooltip: '撤銷還款紀錄',
-                            icon: const Icon(Icons.delete_outline),
-                            onPressed: _deleting
-                                ? null
-                                : () => _remove(group, payment),
-                          ),
                   ),
+                  if (!group.archived)
+                    TextButton.icon(
+                      icon: const Icon(Icons.delete_outline),
+                      label: Text(
+                        '刪除這筆紀錄',
+                        semanticsLabel:
+                            '刪除這筆紀錄，${_direction(group, payment.fromId, payment.toId)}，${Money.format(payment.amount)}，${shortDate(payment.paidAt)}',
+                      ),
+                      onPressed: _deleting
+                          ? null
+                          : () => _remove(group, payment),
+                    ),
                   if (!group.archived && payment.id == latest?.id)
                     TextButton.icon(
                       onPressed: _deleting
@@ -526,6 +546,7 @@ class _RepaymentFormState extends State<_RepaymentForm> {
       _error = null;
     });
     try {
+      validateNewRepaymentDate(_date, DateTime.now());
       final from = _from!, to = _to!, amount = Money.parse(_amount.text);
       final direction = '${group.member(from).name} → ${group.member(to).name}';
       final ok = await confirmAction(
@@ -661,7 +682,8 @@ class _RepaymentFormState extends State<_RepaymentForm> {
               ),
             const SizedBox(height: 12),
             LedgerDateField(
-              label: '還款日期',
+              label: '實際付款日',
+              throughToday: true,
               date: _date,
               onChanged: _busy ? null : (v) => setState(() => _date = v),
             ),

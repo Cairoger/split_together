@@ -283,6 +283,36 @@ class QuickMeal {
     ].join('\n');
   }
 
+  // 畫面與分享都依這餐已保存的份額、實墊和結算結果說明。
+  String paymentExplanation(String id) {
+    final paid = payments[id] ?? 0;
+    final change = changeReceived[id] ?? 0;
+    final balance = balances[id]!;
+    final position = balance == 0
+        ? '不用轉帳'
+        : '${balance > 0 ? '應收' : '應付'} ${Money.format(balance.abs())}';
+    if (change == 0) return '已付 ${Money.format(paid)} · $position';
+    if (paid == 0) {
+      return '自己的餐費 ${Money.format(shares[id]!)}，加上拿到的找零 ${Money.format(change)}，共需補 ${Money.format(balance.abs())}';
+    }
+    final net = netPaidBy(id);
+    final effect = net < 0
+        ? '比先付多拿了 ${Money.format(-net)}'
+        : '實際墊付 ${Money.format(net)}';
+    return '先付 ${Money.format(paid)}，拿到找零 ${Money.format(change)}，$effect，$position';
+  }
+
+  String get detailedShareText => [
+    shareText,
+    '',
+    '計算說明',
+    for (final id in people.keys)
+      if (!payments.containsKey(id) && (changeReceived[id] ?? 0) > 0)
+        '${people[id]}｜未先付，${paymentExplanation(id)}'
+      else
+        '${people[id]}｜分攤 ${Money.format(shares[id]!)}，${paymentExplanation(id)}',
+  ].join('\n');
+
   String _cashDetails(Map<String, int> amounts) => [
     for (final id in people.keys.where(amounts.containsKey))
       '${people[id]} ${Money.format(amounts[id]!)}',

@@ -194,6 +194,7 @@ void main() {
     await press('meal-payer-$payer');
     await press('meal-add-payer');
     await press('meal-payer-$quickMealSelfId');
+    await press('meal-confirm-payers');
     await amount('meal-payer-amount-$payer', '500');
     await amount('meal-payer-amount-$quickMealSelfId', '104');
     await press('meal-change-$receiver');

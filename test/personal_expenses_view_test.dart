@@ -101,7 +101,7 @@ void main() {
     expect(data.personalExpenses(DateTime(2027, 2, 1)).monthTotal, 20000);
   });
 
-  testWidgets('支出入口顯示本月總額、依聚餐日期列出明細；點明細可回原餐取消記帳', (tester) async {
+  testWidgets('支出入口顯示本月總額、依聚餐日期列出明細；點明細可回原餐從我的支出移除', (tester) async {
     final now = DateTime.now();
     final repo = MemorySplitRepository();
     final current = dinner('current', DateTime(now.year, now.month, 1), 60000);
@@ -176,8 +176,8 @@ void main() {
       current.id,
     );
     expect(find.text(r'你要轉給小林 NT$300'), findsOneWidget);
-    await tester.ensureVisible(find.text('取消記帳'));
-    await tester.tap(find.text('取消記帳'));
+    await tester.ensureVisible(find.text('從我的支出移除'));
+    await tester.tap(find.text('從我的支出移除'));
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();

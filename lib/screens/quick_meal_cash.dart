@@ -51,6 +51,92 @@ class _CashDraft {
   final payers = <String, String>{};
   final receivers = <String, String>{};
 
+  _CashDraft._copy(_CashDraft source) : _savedChange = source._savedChange {
+    payers.addAll(source.payers);
+    receivers.addAll(source.receivers);
+  }
+
+  void removeAttendee(String id, String billText) {
+    selectReceiver(id, false);
+    if (payers.containsKey(id)) {
+      selectPayer(id, false);
+      clearUnneededChange(billText);
+    }
+  }
+
+  // 預覽和確認共用同一個移除動作，包含單人自動付全額與單人領取全部找零。
+  List<String> removalEffects(
+    String id,
+    String billText,
+    Map<String, String> names,
+  ) {
+    int? bill;
+    try {
+      bill = Money.parseTwd(billText);
+    } on FormatException {
+      // 帳單未填妥時仍須保護已輸入的交付或找零草稿。
+    }
+    final after = _CashDraft._copy(this)..removeAttendee(id, billText);
+    final beforePaid = payments(bill);
+    final afterPaid = after.payments(bill);
+    int? due(_CashInputs input) =>
+        bill == null || input.errors.isNotEmpty ? null : input.sum - bill;
+    final beforeDue = due(beforePaid);
+    final afterDue = due(afterPaid);
+    final beforeChange = change(beforeDue ?? 0);
+    final afterChange = after.change(afterDue ?? 0);
+    String? value(
+      Map<String, String> drafts,
+      _CashInputs amounts,
+      String person,
+    ) {
+      final amount = amounts.amounts[person];
+      if (amount != null) return Money.format(amount);
+      final text = drafts[person]?.trim() ?? '';
+      return text.isEmpty ? null : '「$text」';
+    }
+
+    final effects = <String>[];
+    for (final person in payers.keys) {
+      final old = value(payers, beforePaid, person);
+      if (person == id && old != null) {
+        effects.add('移除${names[person]}的交付 $old。');
+      }
+      if (person != id &&
+          after.payers.length == 1 &&
+          payers.length > 1 &&
+          (old != null || value(payers, beforePaid, id) != null)) {
+        final full = bill == null ? '帳單全額' : '全額 ${Money.format(bill)}';
+        effects.add(
+          '只剩${names[person]}先付，將改為支付$full${old == null ? "" : "（原交付 $old）"}。',
+        );
+      }
+    }
+    for (final person in receivers.keys) {
+      final old = value(receivers, beforeChange, person);
+      final next = value(after.receivers, afterChange, person);
+      if (old == next) continue;
+      effects.add(
+        next == null
+            ? '清除${names[person]}的找零 $old。'
+            : '${names[person]}的找零${old == null ? "" : "由 $old "}改為 $next。',
+      );
+    }
+    if (effects.isEmpty) return effects;
+    if (after.payers.isEmpty) {
+      effects.add('請重新選擇付款人。');
+    } else if (after.payers.length > 1 && afterDue != null) {
+      effects.add(
+        afterDue < 0
+            ? '移除後還差 ${Money.format(-afterDue)}。'
+            : afterDue == 0
+            ? '移除後剛好付清。'
+            : '移除後應找 ${Money.format(afterDue)}，請核對找零分配。',
+      );
+    }
+    return effects;
+  }
+
   void selectPayer(String id, bool selected) {
     if (selected) {
       payers[id] = '';
@@ -179,6 +265,7 @@ class _CashPeople extends StatelessWidget {
     this.bill,
     this.onReplace,
     this.onPaymentsDone,
+    this.rowKeys,
   });
 
   final Map<String, String> people, drafts, errors;
@@ -186,6 +273,7 @@ class _CashPeople extends StatelessWidget {
   final int? bill;
   final ValueChanged<String>? onReplace;
   final VoidCallback? onPaymentsDone;
+  final Map<String, GlobalKey>? rowKeys;
   final void Function(String, bool) onSelected;
   final void Function(String, String) onAmount;
 
@@ -311,6 +399,7 @@ class _CashPeople extends StatelessWidget {
                   children: [
                     if (isChange || drafts.containsKey(person.key))
                       _person(context, person.key, person.value),
+                    SizedBox(key: rowKeys?[person.key]),
                     if (isChange)
                       _amountField(context, person.key, person.value) ??
                           const SizedBox.shrink()

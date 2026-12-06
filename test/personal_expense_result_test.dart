@@ -64,7 +64,39 @@ Future<void> _openHistory(
 void main() {
   final record = find.text('記入我的支出');
   final recorded = find.text('已記入我的支出');
-  final undo = find.text('取消記帳');
+  final undo = find.text('從我的支出移除');
+
+  testWidgets('移除 549 元只影響我的支出，重新記入仍只有一餐', (t) async {
+    final repo = _ControlledRepository();
+    const id = 'change';
+    final b = quickMealGuestId(id, 1);
+    final dinner = QuickMeal(
+      id: id,
+      createdAt: DateTime(2026, 11),
+      total: 219600,
+      people: {
+        quickMealSelfId: '我',
+        b: '乙',
+        quickMealGuestId(id, 2): '丙',
+        quickMealGuestId(id, 3): '丁',
+      },
+      payments: {quickMealSelfId: 60000, b: 160000},
+      changeReceived: {b: 400},
+    );
+    await repo.saveQuickMeal(dinner);
+    await repo.setQuickMealPersonalExpense(id, true);
+    await _openHistory(t, repo);
+    await _tap(t, find.byKey(const ValueKey('meal-history-change')));
+    await _tap(t, undo);
+    expect(find.text('已從我的支出移除，聚餐紀錄仍保留。'), findsOneWidget);
+    final data = await repo.load();
+    expect(data.quickMeals.single.shareText, dinner.shareText);
+    expect(data.personalExpenses(dinner.mealDate).monthTotal, 0);
+    await _tap(t, record);
+    final expenses = (await repo.load()).personalExpenses(dinner.mealDate);
+    expect(expenses.meals.single.id, id);
+    expect(expenses.monthTotal, 54900);
+  });
 
   for (final selfPaid in [true, false]) {
     final summary = selfPaid ? r'這餐你應收 NT$900' : r'你要轉給小林 NT$300';
@@ -169,7 +201,7 @@ void main() {
     expect(recorded, findsOneWidget);
     repo.failNext = true;
     await _tap(tester, undo);
-    expect(find.text('無法取消記帳，請再試一次。'), findsOneWidget);
+    expect(find.text('無法從我的支出移除，請再試一次。'), findsOneWidget);
     expect(recorded, findsOneWidget);
     expect(record, findsNothing);
     expect(

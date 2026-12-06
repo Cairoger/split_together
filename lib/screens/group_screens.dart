@@ -314,9 +314,30 @@ class GroupExpenseBreakdown extends StatelessWidget {
   }
 }
 
-class GroupScreen extends StatelessWidget {
+class GroupScreen extends StatefulWidget {
   const GroupScreen({super.key, required this.groupId});
   final String groupId;
+
+  @override
+  State<GroupScreen> createState() => _GroupScreenState();
+}
+
+class _GroupScreenState extends State<GroupScreen> {
+  String get groupId => widget.groupId;
+  String? _category;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 編輯或刪掉該分類最後一筆消費後，回到全部分類。
+    if (_category != null &&
+        !AppScope.of(context)
+            .group(groupId)
+            .expenses
+            .any((e) => e.category == _category)) {
+      _category = null;
+    }
+  }
 
   Future<void> archive(BuildContext context, Ledger g) async {
     final c = AppScope.of(context);
@@ -345,6 +366,7 @@ class GroupScreen extends StatelessWidget {
     final balances = BalanceService.balances(g);
     final value = balances[g.self.id]!;
     final settled = balances.values.every((amount) => amount == 0);
+    final categories = g.expenseByCategory.keys.toList()..sort();
     final expenses = [...g.expenses]
       ..sort((a, b) => b.spentAt.compareTo(a.spentAt));
     return Scaffold(
@@ -460,8 +482,30 @@ class GroupScreen extends StatelessWidget {
               '尚無消費紀錄',
               g.archived ? '解除封存後即可新增消費。' : '點選「新增消費」記下群組的第一筆支出。',
             ),
-          for (final e in expenses)
+          if (categories.length > 1)
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                ChoiceChip(
+                  label: const Text('全部分類'),
+                  selected: _category == null,
+                  onSelected: (_) => setState(() => _category = null),
+                ),
+                for (final category in categories)
+                  ChoiceChip(
+                    label: Text('只看$category'),
+                    selected: _category == category,
+                    onSelected: (selected) =>
+                        setState(() => _category = selected ? category : null),
+                  ),
+              ],
+            ),
+          for (final e in expenses.where(
+            (e) => _category == null || e.category == _category,
+          ))
             ListTile(
+              key: ValueKey(e.id),
               title: Text(e.title),
               subtitle: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

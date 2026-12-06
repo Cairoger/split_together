@@ -107,6 +107,7 @@ void main() {
       () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
     );
     await tapLabel(tester, '複製還款清單');
+    await tapLabel(tester, '確認複製');
     expect(sharedList, '旅伴｜建議還款清單\n我 → 小禾　NT\$450');
     await tapLabel(tester, '登記已付款');
     expect(find.textContaining('末四碼 0012'), findsOneWidget);

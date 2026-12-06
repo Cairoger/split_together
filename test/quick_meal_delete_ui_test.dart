@@ -101,6 +101,7 @@ Future<void> _swipe(WidgetTester t, {bool close = false}) async {
 }
 
 void main() {
+  const localOnly = '這只會刪除手機上的紀錄，已分享的分帳清單不會撤回。';
   testWidgets('完整紀錄從螢幕邊緣水平滑動返回首頁，不會觸發刪除', (t) async {
     final repo = await _start(t);
     await _tap(t, find.text('全部聚餐紀錄'));
@@ -131,6 +132,7 @@ void main() {
     await _swipe(t);
     await _tap(t, button);
     expect(find.text('刪除這餐？'), findsOneWidget);
+    expect(_dialogText(localOnly), findsOneWidget);
     for (final part in [shortDate(remove.mealDate), '晚餐', r'NT$600', '我的支出']) {
       expect(_dialogText(part), findsOneWidget);
     }
@@ -177,6 +179,7 @@ void main() {
     await _tap(t, find.text('刪除這餐'));
     expect(_dialogText('晚餐'), findsOneWidget);
     expect(_dialogText('我的支出'), findsOneWidget);
+    expect(_dialogText(localOnly), findsOneWidget);
     repo.failOnce = true;
     await _tap(t, find.text('確認刪除'));
     expect(_dialogText('刪除失敗'), findsOneWidget);
@@ -231,6 +234,7 @@ void main() {
     await _tap(t, find.text('刪除這餐'));
     expect(_dialogText('晚餐'), findsOneWidget);
     expect(_dialogText('我的支出'), findsNothing);
+    expect(_dialogText(localOnly), findsOneWidget);
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
     expect(find.text('聚餐分帳結果'), findsOneWidget);
