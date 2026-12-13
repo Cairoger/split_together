@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../domain.dart';
 import '../state.dart';
 import '../ui.dart';
+import '../warm_ui.dart';
 import 'expense_screens.dart';
+import 'expense_visuals.dart';
 import 'friends_screen.dart';
 import 'settlement_screen.dart';
 
@@ -108,7 +110,10 @@ class _GroupFormScreenState extends State<GroupFormScreen> {
         final existingId = id;
         await c.change((r) => r.editGroup(existingId, name.text, category));
       }
-      if (mounted) Navigator.pop(context, id);
+      if (mounted) {
+        WarmMotion.success();
+        Navigator.pop(context, id);
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -141,9 +146,18 @@ class _GroupFormScreenState extends State<GroupFormScreen> {
             children: [
               for (final option in groupCategories)
                 ChoiceChip(
+                  showCheckmark: false,
+                  avatar: ChoiceMark(
+                    selected: category == option,
+                    icon: categoryIcon(option),
+                  ),
                   label: Text(option),
                   selected: category == option,
-                  onSelected: (_) => setState(() => category = option),
+                  onSelected: (_) {
+                    if (category == option) return;
+                    WarmMotion.select();
+                    setState(() => category = option);
+                  },
                 ),
             ],
           ),
@@ -151,7 +165,7 @@ class _GroupFormScreenState extends State<GroupFormScreen> {
             const SectionTitle('成員'),
             ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: const CircleAvatar(child: Icon(Icons.person_outline)),
+              leading: const TableAvatar(id: quickMealSelfId, size: 40),
               title: Text(AppScope.of(context).data.defaultName),
               subtitle: const Text('我 · 自動加入'),
             ),
@@ -239,6 +253,15 @@ class _GroupFormScreenState extends State<GroupFormScreen> {
   }
 }
 
+IconData _expenseIcon(String category) => switch (category) {
+  '交通' => Icons.directions_bus_outlined,
+  '住宿' => Icons.hotel_outlined,
+  '購物' => Icons.shopping_bag_outlined,
+  '娛樂' => Icons.local_activity_outlined,
+  '餐飲' => Icons.restaurant_outlined,
+  _ => Icons.receipt_long_outlined,
+};
+
 class GroupExpenseBreakdown extends StatelessWidget {
   const GroupExpenseBreakdown(this.group, {super.key});
 
@@ -263,8 +286,8 @@ class GroupExpenseBreakdown extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return Column(
       children: [
-        for (final category in categories)
-          _categoryBar(category, total, colors),
+        for (final (i, category) in categories.indexed)
+          _categoryBar(category, total, colors, primary: i == 0),
       ],
     );
   }
@@ -272,8 +295,9 @@ class GroupExpenseBreakdown extends StatelessWidget {
   Widget _categoryBar(
     MapEntry<String, int> category,
     int total,
-    ColorScheme colors,
-  ) {
+    ColorScheme colors, {
+    required bool primary,
+  }) {
     final ratio = category.value / total;
     final amount = Money.format(category.value);
     final percentage = _percentage(ratio);
@@ -287,7 +311,10 @@ class GroupExpenseBreakdown extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           spacing: 12,
           children: [
-            Text(category.key),
+            Text(
+              category.key,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
             Wrap(
               spacing: 12,
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -298,13 +325,19 @@ class GroupExpenseBreakdown extends StatelessWidget {
         subtitle: Padding(
           padding: const EdgeInsets.only(top: 8, bottom: 4),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(6),
             child: ColoredBox(
               color: colors.surfaceContainerHighest,
               child: FractionallySizedBox(
                 alignment: Alignment.centerLeft,
                 widthFactor: ratio,
-                child: Container(height: 8, color: colors.primary),
+                child: Container(
+                  height: 10,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(6),
+                    color: primary ? colors.primary : colors.tertiary,
+                  ),
+                ),
               ),
             ),
           ),
@@ -325,6 +358,12 @@ class GroupScreen extends StatefulWidget {
 class _GroupScreenState extends State<GroupScreen> {
   String get groupId => widget.groupId;
   String? _category;
+
+  void _filter(String? category) {
+    if (_category == category) return;
+    WarmMotion.select();
+    setState(() => _category = category);
+  }
 
   @override
   void didChangeDependencies() {
@@ -396,49 +435,22 @@ class _GroupScreenState extends State<GroupScreen> {
       ),
       body: PageBody(
         children: [
-          Card(
-            color: Theme.of(context).colorScheme.primaryContainer,
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Icon(
-                        categoryIcon(g.category),
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                      Text(
-                        '${g.category}${g.archived ? ' · 已封存' : ''} · 群組總消費',
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  LedgerAmount(
-                    Money.format(g.totalExpense),
-                    prominent: true,
-                    color: Theme.of(context).colorScheme.onPrimaryContainer,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '我的餘額 · ${value == 0 ? Money.format(0) : balanceLabel(value)}',
-                    style: TextStyle(
-                      color: balanceColor(Theme.of(context).colorScheme, value),
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(settled ? '全組已結清' : '全組尚未結清，所有成員餘額歸零後才能封存。'),
-                  if (g.archived)
-                    const Text('可到「群組 → 已封存」找回這個群組，從群組選項解除封存。')
-                  else if (settled)
-                    const Text('可從右上角的群組選項手動封存。'),
-                ],
+          GroupAmountPanel(
+            title: '${g.category}${g.archived ? ' · 已封存' : ''} · 群組總消費',
+            amount: Money.format(g.totalExpense),
+            art: g.category == '聚餐' ? TablePicture.hotpot : TablePicture.coins,
+            details: [
+              LedgerAmount(
+                '我的餘額 · ${value == 0 ? Money.format(0) : balanceLabel(value)}',
+                color: balanceColor(Theme.of(context).colorScheme, value),
               ),
-            ),
+              const SizedBox(height: 6),
+              Text(settled ? '全組已結清' : '全組尚未結清，所有成員餘額歸零後才能封存。'),
+              if (g.archived)
+                const Text('可到「群組 → 已封存」找回這個群組，從群組選項解除封存。')
+              else if (settled)
+                const Text('可從右上角的群組選項手動封存。'),
+            ],
           ),
           const SizedBox(height: 12),
           if (!g.archived)
@@ -489,37 +501,73 @@ class _GroupScreenState extends State<GroupScreen> {
               children: [
                 ChoiceChip(
                   label: const Text('全部分類'),
+                  showCheckmark: false,
+                  avatar: ChoiceMark(
+                    selected: _category == null,
+                    icon: Icons.grid_view_rounded,
+                  ),
                   selected: _category == null,
-                  onSelected: (_) => setState(() => _category = null),
+                  onSelected: (_) => _filter(null),
                 ),
                 for (final category in categories)
                   ChoiceChip(
                     label: Text('只看$category'),
+                    showCheckmark: false,
+                    avatar: ChoiceMark(
+                      selected: _category == category,
+                      icon: _expenseIcon(category),
+                    ),
                     selected: _category == category,
                     onSelected: (selected) =>
-                        setState(() => _category = selected ? category : null),
+                        _filter(selected ? category : null),
                   ),
               ],
             ),
           for (final e in expenses.where(
             (e) => _category == null || e.category == _category,
           ))
-            ListTile(
+            WarmReveal(
               key: ValueKey(e.id),
-              title: Text(e.title),
-              subtitle: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${shortDate(e.spentAt)} · ${g.member(e.payerId).name} 支付',
-                  ),
-                  LedgerAmount(Money.format(e.amount)),
-                ],
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => openPage(
-                context,
-                ExpenseDetailScreen(groupId: groupId, expenseId: e.id),
+              token: _category ?? '',
+              child: ListTile(
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 4,
+                  vertical: 6,
+                ),
+                leading: MediaQuery.textScalerOf(context).scale(16) <= 21
+                    ? e.category == '餐飲'
+                          ? const TableArt(
+                              TablePicture.ramen,
+                              width: 44,
+                              height: 40,
+                            )
+                          : CircleAvatar(
+                              backgroundColor: Theme.of(context)
+                                  .colorScheme
+                                  .primaryContainer,
+                              child: Icon(_expenseIcon(e.category)),
+                            )
+                    : null,
+                title: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    Text(
+                      e.title,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    LedgerAmount(Money.format(e.amount)),
+                  ],
+                ),
+                subtitle: Text(
+                  '${shortDate(e.spentAt)} · ${g.member(e.payerId).name} 支付',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => openPage(
+                  context,
+                  ExpenseDetailScreen(groupId: groupId, expenseId: e.id),
+                ),
               ),
             ),
           if (expenses.isNotEmpty) ...[
@@ -665,10 +713,7 @@ class MembersScreen extends StatelessWidget {
                 title: Text(
                   '${m.name}${m.isSelf && m.name != '我' ? '（我）' : ''}${m.isActive ? '' : '（已停用）'}',
                 ),
-                leading: Icon(
-                  m.isActive ? Icons.person_outline : Icons.person_off_outlined,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+                leading: MemberPortrait(m),
                 subtitle: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

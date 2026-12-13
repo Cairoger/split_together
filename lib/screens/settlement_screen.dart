@@ -7,8 +7,10 @@ import '../data/repository.dart';
 import '../domain.dart';
 import '../state.dart';
 import '../ui.dart';
+import '../warm_ui.dart';
 import 'bank_screen.dart';
 import 'expense_screens.dart' show LedgerDateField;
+import 'expense_visuals.dart';
 
 class SettlementScreen extends StatefulWidget {
   const SettlementScreen({super.key, required this.groupId});
@@ -97,6 +99,7 @@ class _SettlementScreenState extends State<SettlementScreen> {
       ),
     );
     if (mounted && changed == true) {
+      WarmMotion.success();
       setState(() {
         _lastSavedId = payment.id;
         _saveCount++;
@@ -113,6 +116,7 @@ class _SettlementScreenState extends State<SettlementScreen> {
       _RepaymentForm(groupId: widget.groupId, suggestion: suggestion),
     );
     if (mounted && id != null) {
+      WarmMotion.success();
       setState(() {
         _lastSavedId = id;
         _saveCount++;
@@ -141,6 +145,11 @@ class _SettlementScreenState extends State<SettlementScreen> {
       amount: t.amount,
       payable: -balances[t.fromId]!,
       receivable: balances[t.toId]!,
+      counterparty: t.fromId == group.self.id
+          ? group.member(t.toId)
+          : t.toId == group.self.id
+          ? group.member(t.fromId)
+          : null,
       onRecord: group.archived ? null : () => _form(t),
     );
     final saved = group.repayments
@@ -152,35 +161,33 @@ class _SettlementScreenState extends State<SettlementScreen> {
         // Return to the updated suggestions even if the form opened far down the list.
         key: ValueKey(_saveCount),
         children: [
-          Card(
-            color: Theme.of(context).colorScheme.primaryContainer,
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${group.name} · 我的餘額',
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 4),
-                  LedgerAmount(
-                    balances[group.self.id] == 0
-                        ? '個人已結清 · ${Money.format(0)}'
-                        : balanceLabel(balances[group.self.id]!),
-                    prominent: true,
-                    color: Theme.of(context).colorScheme.onPrimaryContainer,
-                  ),
-                  if (group.archived) const Text('已封存 · 僅供查閱'),
-                ],
-              ),
-            ),
+          GroupAmountPanel(
+            title: '${group.name} · 我的餘額',
+            amount: balances[group.self.id] == 0
+                ? '個人已結清 · ${Money.format(0)}'
+                : balanceLabel(balances[group.self.id]!),
+            art: TablePicture.purse,
+            details: [if (group.archived) const Text('已封存 · 僅供查閱')],
           ),
           if (saved != null)
-            Semantics(
-              liveRegion: true,
-              child: LedgerAmount(
-                '已記錄實付 · ${_direction(group, saved.fromId, saved.toId)} ${Money.format(saved.amount)}',
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Semantics(
+                liveRegion: true,
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.check_circle,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: LedgerAmount(
+                        '已記錄實付 · ${_direction(group, saved.fromId, saved.toId)} ${Money.format(saved.amount)}',
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           SectionTitle(saved == null ? '還款建議' : '更新後的還款建議'),
@@ -191,7 +198,17 @@ class _SettlementScreenState extends State<SettlementScreen> {
               '目前沒有需要還款的成員。',
             )
           else ...[
-            const Text('這是轉帳建議，還沒付款'),
+            Row(
+              children: [
+                Icon(
+                  Icons.info_outline,
+                  color: Theme.of(context).colorScheme.primary,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                const Expanded(child: Text('這是轉帳建議，還沒付款')),
+              ],
+            ),
             const SectionTitle('我的轉帳'),
             if (mine.isEmpty)
               const Text('你已結清，其他成員仍有款項待還。')
@@ -222,7 +239,7 @@ class _SettlementScreenState extends State<SettlementScreen> {
                 for (final m in group.members)
                   _MemberDetails(
                     key: ValueKey(m.id),
-                    name: m.isSelf ? '${m.name}（你）' : m.name,
+                    member: m,
                     detail: details[m.id]!,
                   ),
               ],
@@ -260,6 +277,9 @@ class _SettlementScreenState extends State<SettlementScreen> {
                   ),
                   if (!group.archived)
                     TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: Theme.of(context).colorScheme.error,
+                      ),
                       icon: const Icon(Icons.delete_outline),
                       label: Text(
                         '刪除這筆紀錄',
@@ -407,11 +427,13 @@ class _Suggestion extends StatelessWidget {
     required this.amount,
     required this.payable,
     required this.receivable,
+    required this.counterparty,
     required this.onRecord,
   });
 
   final String from, to;
   final int amount, payable, receivable;
+  final Member? counterparty;
   final VoidCallback? onRecord;
 
   @override
@@ -425,7 +447,18 @@ class _Suggestion extends StatelessWidget {
             header: true,
             label: '$from應付給$to ${Money.format(amount)}',
             excludeSemantics: true,
-            child: LedgerAmount('$from → $to｜${Money.format(amount)}'),
+            child: Row(
+              children: [
+                if (counterparty != null &&
+                    MediaQuery.textScalerOf(context).scale(16) <= 21) ...[
+                  MemberPortrait(counterparty!, size: 36),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: LedgerAmount('$from → $to｜${Money.format(amount)}'),
+                ),
+              ],
+            ),
           ),
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
@@ -461,13 +494,14 @@ class _Suggestion extends StatelessWidget {
 }
 
 class _MemberDetails extends StatelessWidget {
-  const _MemberDetails({super.key, required this.name, required this.detail});
-  final String name;
+  const _MemberDetails({super.key, required this.member, required this.detail});
+  final Member member;
   final MemberBalance detail;
 
   @override
   Widget build(BuildContext context) => ExpansionTile(
-    title: Text(name),
+    leading: MemberPortrait(member),
+    title: Text(member.isSelf ? '${member.name}（你）' : member.name),
     subtitle: LedgerAmount(
       balanceLabel(detail.net),
       color: balanceColor(Theme.of(context).colorScheme, detail.net),
@@ -611,7 +645,15 @@ class _RepaymentFormState extends State<_RepaymentForm> {
               initialValue: from,
               isDense: false,
               isExpanded: true,
-              decoration: const InputDecoration(labelText: '付款人'),
+              decoration: InputDecoration(
+                labelText: '付款人',
+                prefixIcon: from == null
+                    ? null
+                    : Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: MemberPortrait(group.member(from), size: 32),
+                      ),
+              ),
               items: [
                 for (final m in debtors)
                   DropdownMenuItem(value: m.id, child: Text(m.name)),
@@ -619,6 +661,7 @@ class _RepaymentFormState extends State<_RepaymentForm> {
               onChanged: _busy
                   ? null
                   : (value) => setState(() {
+                      if (value != _from) WarmMotion.select();
                       _from = value;
                       _amount.text = Money.input(_limit(balances));
                     }),
@@ -628,7 +671,15 @@ class _RepaymentFormState extends State<_RepaymentForm> {
               initialValue: to,
               isDense: false,
               isExpanded: true,
-              decoration: const InputDecoration(labelText: '收款人'),
+              decoration: InputDecoration(
+                labelText: '收款人',
+                prefixIcon: to == null
+                    ? null
+                    : Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: MemberPortrait(group.member(to), size: 32),
+                      ),
+              ),
               items: [
                 for (final m in creditors)
                   DropdownMenuItem(value: m.id, child: Text(m.name)),
@@ -636,6 +687,7 @@ class _RepaymentFormState extends State<_RepaymentForm> {
               onChanged: _busy
                   ? null
                   : (value) => setState(() {
+                      if (value != _to) WarmMotion.select();
                       _to = value;
                       _amount.text = Money.input(_limit(balances));
                     }),
@@ -645,7 +697,10 @@ class _RepaymentFormState extends State<_RepaymentForm> {
               key: const ValueKey('repayment-amount'),
               controller: _amount,
               readOnly: _busy,
-              style: Theme.of(context).textTheme.titleLarge,
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
               textInputAction: TextInputAction.done,
               decoration: InputDecoration(
                 labelText: '還款金額',
@@ -662,16 +717,20 @@ class _RepaymentFormState extends State<_RepaymentForm> {
             ),
             if (from != null && value != null && invalid == null)
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    LedgerAmount('這次實付 ${Money.format(value)}'),
-                    LedgerAmount.detail(
-                      _remaining(group, from, balances[from]!, value),
-                    ),
-                    const Text('剩餘款項依更新後的還款建議分配。'),
-                  ],
+                padding: const EdgeInsets.only(top: 12),
+                child: WarmPanel(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      LedgerAmount('這次實付 ${Money.format(value)}'),
+                      const SizedBox(height: 4),
+                      LedgerAmount.detail(
+                        _remaining(group, from, balances[from]!, value),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text('剩餘款項依更新後的還款建議分配。'),
+                    ],
+                  ),
                 ),
               ),
             if (from == group.self.id && to != null)

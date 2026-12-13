@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../domain.dart';
+import '../state.dart';
 import '../ui.dart';
 
 class QuickMealChanges extends StatefulWidget {
@@ -31,6 +32,10 @@ class _QuickMealChangesState extends State<QuickMealChanges> {
   @override
   Widget build(BuildContext context) {
     final old = widget.original, next = widget.updated;
+    final controller = context
+        .dependOnInheritedWidgetOfExactType<AppScope>()
+        ?.notifier;
+    final reviewCount = controller?.data.progressFor(next).review.length ?? 0;
     final names = {...old.people, ...next.people};
     // 同名時只在預覽編號，兩側都使用同一份 ID 對照。
     final counts = <String, int>{};
@@ -92,6 +97,8 @@ class _QuickMealChangesState extends State<QuickMealChanges> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (reviewCount > 0)
+          Text('有 $reviewCount 筆舊收付款標記與新清單不同。更新後會保留供你核對，不會算入新進度。'),
         if (edits.isEmpty && suggestions.isEmpty) const Text('這餐沒有變更。'),
         for (final line in edits)
           Padding(

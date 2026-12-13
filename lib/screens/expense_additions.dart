@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../domain.dart';
 import '../ui.dart';
+import '../warm_ui.dart';
+import 'expense_visuals.dart';
 
 class ExpenseAdditions extends StatelessWidget {
   const ExpenseAdditions({
@@ -51,16 +53,22 @@ class ExpenseAdditions extends StatelessWidget {
               onPressed: () => Navigator.pop(dialog, member.id),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 48),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(member.name),
+                child: Row(
+                  children: [
+                    MemberPortrait(member, size: 32),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(member.name)),
+                  ],
                 ),
               ),
             ),
         ],
       ),
     );
-    if (context.mounted && id != null) onChange(id, '');
+    if (context.mounted && id != null) {
+      WarmMotion.select();
+      onChange(id, '');
+    }
   }
 
   @override
@@ -99,7 +107,10 @@ class ExpenseAdditions extends StatelessWidget {
                     IconButton(
                       tooltip: '移除${m.name}的加點',
                       icon: const Icon(Icons.remove_circle_outline),
-                      onPressed: () => onChange(m.id, null),
+                      onPressed: () {
+                        WarmMotion.select();
+                        onChange(m.id, null);
+                      },
                     ),
                   ],
                 ),

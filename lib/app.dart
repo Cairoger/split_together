@@ -6,6 +6,7 @@ import 'domain.dart';
 import 'screens/home_screen.dart';
 import 'state.dart';
 import 'ui.dart';
+import 'warm_ui.dart';
 
 class SplitTogetherApp extends StatefulWidget {
   const SplitTogetherApp({super.key, required this.repository});
@@ -37,6 +38,10 @@ class _SplitTogetherAppState extends State<SplitTogetherApp> {
           locale: const Locale('zh', 'TW'),
           supportedLocales: const [Locale('zh', 'TW')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          themeAnimationDuration: WarmMotion.reduced(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 250),
+          themeAnimationCurve: Curves.easeOutCubic,
           theme: lightTheme,
           darkTheme: darkTheme,
           themeMode: c.ready && c.data.appearance == AppAppearance.dark

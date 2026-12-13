@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../domain.dart';
+import '../warm_ui.dart';
 
 // 只解析目前勾選的人。空白留給使用者決定是否補足，明確輸入的 0 是有效金額。
 class ExactAmounts {
@@ -98,6 +99,11 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
   Widget _weightButtons(Member member) {
     final id = member.id;
     final value = widget.values[id]!;
+    void step(int change) {
+      WarmMotion.select();
+      widget.onValueChanged(id, value + change);
+    }
+
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
@@ -106,9 +112,7 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
           constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           tooltip: '減少${member.name}的份數',
           icon: const Icon(Icons.remove),
-          onPressed: value > 1
-              ? () => widget.onValueChanged(id, value - 1)
-              : null,
+          onPressed: value > 1 ? () => step(-1) : null,
         ),
         TextButton(
           key: ValueKey('weight-value-$id'),
@@ -123,9 +127,7 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
           constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           tooltip: '增加${member.name}的份數',
           icon: const Icon(Icons.add),
-          onPressed: value < 10000
-              ? () => widget.onValueChanged(id, value + 1)
-              : null,
+          onPressed: value < 10000 ? () => step(1) : null,
         ),
       ],
     );
@@ -153,7 +155,10 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
           constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           tooltip: '${expanded ? '收合' : '展開'}${member.name}的百分比滑桿',
           icon: Icon(expanded ? Icons.expand_less : Icons.tune),
-          onPressed: () => setState(() => _expanded = expanded ? null : id),
+          onPressed: () {
+            WarmMotion.select();
+            setState(() => _expanded = expanded ? null : id);
+          },
         ),
       ],
     );
@@ -195,6 +200,7 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
           OutlinedButton(
             key: const ValueKey('exact-fill'),
             onPressed: () {
+              WarmMotion.select();
               final text = Money.input(left);
               draft.fields[last.id]!.value = TextEditingValue(
                 text: text,
@@ -249,6 +255,7 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
                       key: ValueKey('split-share-$id'),
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                         color: theme.colorScheme.primary,
                       ),
                     ),
@@ -276,31 +283,47 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
               onChanged: (_) => widget.onExactChanged(),
             ),
           ],
-          if (widget.method == SplitMethod.percent && _expanded == id) ...[
-            Semantics(
-              label: '${member.name}的百分比，每格 1%',
-              child: Slider(
-                key: ValueKey('percent-slider-$id'),
-                min: 0,
-                max: 100,
-                divisions: 100,
-                value: widget.values[id]! / 100,
-                label: percentLabel,
-                semanticFormatterCallback: (v) =>
-                    '${Money.input((v * 100).round())}%',
-                onChanged: (v) => widget.onValueChanged(id, (v * 100).round()),
-              ),
+          if (widget.method == SplitMethod.percent)
+            AnimatedSize(
+              alignment: Alignment.topCenter,
+              duration: WarmMotion.reduced(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              child: _expanded != id
+                  ? const SizedBox.shrink()
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Semantics(
+                          label: '${member.name}的百分比，每格 1%',
+                          child: Slider(
+                            key: ValueKey('percent-slider-$id'),
+                            min: 0,
+                            max: 100,
+                            divisions: 100,
+                            value: widget.values[id]! / 100,
+                            label: percentLabel,
+                            semanticFormatterCallback: (v) =>
+                                '${Money.input((v * 100).round())}%',
+                            onChanged: (v) =>
+                                widget.onValueChanged(id, (v * 100).round()),
+                          ),
+                        ),
+                        if (widget.members.length > 2)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton(
+                              key: ValueKey('percent-remainder-$id'),
+                              onPressed: () => widget.onSplitRemainder(id),
+                              child: Text(
+                                '保留${member.name}的 $percentLabel，其餘人平分',
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
             ),
-            if (widget.members.length > 2)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  key: ValueKey('percent-remainder-$id'),
-                  onPressed: () => widget.onSplitRemainder(id),
-                  child: Text('保留${member.name}的 $percentLabel，其餘人平分'),
-                ),
-              ),
-          ],
         ],
       ),
     );
@@ -322,10 +345,10 @@ class _ExpenseSplitControlsState extends State<ExpenseSplitControls> {
             Color(0xffb4c580),
           ]
         : const [
-            Color(0xff167561),
-            Color(0xffb87920),
-            Color(0xff597bb4),
-            Color(0xffa66390),
+            Color(0xff145a42),
+            Color(0xffd68c32),
+            Color(0xff537ba0),
+            Color(0xffbe6757),
             Color(0xff7d873a),
           ];
     final parts = [

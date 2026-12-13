@@ -5,6 +5,8 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../domain.dart';
 import '../state.dart';
 import '../ui.dart';
+import '../warm_ui.dart';
+import 'avatar_picker.dart';
 import 'backup_screen.dart';
 import 'bank_screen.dart';
 import 'friends_screen.dart';
@@ -77,10 +79,36 @@ class _HomeScreenState extends State<HomeScreen> {
     final visible = groups.where((g) => g.archived == archived).toList();
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          [appName, '群組帳本', '我的支出', '設定'][tab],
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        ),
+        title: tab == 0
+            ? Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(11),
+                    child: Image.asset(
+                      'assets/icon/app_icon.png',
+                      width: 36,
+                      height: 36,
+                      cacheWidth: 144,
+                      excludeFromSemantics: true,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  const Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        appName,
+                        style: TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -.6,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            : Text(['', '群組帳本', '我的支出', '設定'][tab]),
         actions: [
           if (tab == 1)
             IconButton(
@@ -91,144 +119,371 @@ class _HomeScreenState extends State<HomeScreen> {
           const SizedBox(width: 6),
         ],
       ),
-      body: switch (tab) {
-        0 => PageBody(
-          key: const PageStorageKey('home-overview'),
-          children: [
-            FilledButton(
-              onPressed: () => openPage<void>(context, const QuickMealScreen()),
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 16,
-                ),
-                minimumSize: const Size(48, 64),
-              ),
-              child: const Row(
-                children: [
-                  Icon(Icons.restaurant_outlined),
-                  SizedBox(width: 12),
-                  Expanded(child: Text('開始聚餐分帳')),
-                  Icon(Icons.arrow_forward),
-                ],
-              ),
-            ),
-            if (!data.hasSeenExampleResult)
-              const Card(
-                clipBehavior: Clip.antiAlias,
-                child: _ExampleEntry(
-                  title: '用範例試一次',
-                  subtitle: r'兩人平分 NT$600，不會留下紀錄',
-                ),
-              ),
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    '最近聚餐',
-                    style: Theme.of(context).textTheme.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w700),
+      body: WarmReveal(
+        token: tab,
+        child: switch (tab) {
+          0 => PageBody(
+            key: const PageStorageKey('home-overview'),
+            children: [
+              const _MealWelcome(),
+              if (!data.hasSeenExampleResult)
+                const Card(
+                  color: Colors.transparent,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: LedgerStyle.radius,
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: _ExampleEntry(
+                    title: '用範例試一次',
+                    home: true,
+                    subtitle: r'兩人平分 NT$600，不會留下紀錄',
                   ),
                 ),
-                OutlinedButton.icon(
-                  onPressed: () =>
-                      openPage<void>(context, const QuickMealHistoryScreen()),
-                  icon: const Icon(Icons.history),
-                  label: const Text('全部聚餐紀錄'),
-                ),
-              ],
-            ),
-            if (data.quickMeals.isEmpty)
-              const ListTile(
-                leading: Icon(Icons.restaurant_menu_outlined),
-                title: Text('還沒有聚餐紀錄'),
-                subtitle: Text('不用建群組，也能先算這一餐。'),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      '最近聚餐',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ),
+                  TextButton.icon(
+                    iconAlignment: IconAlignment.end,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                    ),
+                    onPressed: () =>
+                        openPage<void>(context, const QuickMealHistoryScreen()),
+                    icon: const Icon(Icons.chevron_right),
+                    label: const Text('全部聚餐紀錄'),
+                  ),
+                ],
               ),
-            for (final meal in data.quickMeals.take(3))
-              QuickMealHistoryTile(meal: meal),
+              if (data.quickMeals.isEmpty)
+                const ListTile(
+                  leading: TableArt(TablePicture.ramen, width: 48, height: 48),
+                  title: Text('還沒有聚餐紀錄'),
+                  subtitle: Text('不用建群組，也能先算這一餐。'),
+                ),
+              for (final meal in data.quickMeals.take(3))
+                QuickMealHistoryTile(meal: meal),
+            ],
+          ),
+          1 => PageBody(
+            key: const PageStorageKey('home-groups'),
+            children: [
+              FilledButton.icon(
+                onPressed: () => quickExpense(active),
+                icon: const Icon(Icons.add),
+                label: const Text('新增消費'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () =>
+                    openPage<void>(context, const _GroupStatistics()),
+                icon: const Icon(Icons.bar_chart_outlined),
+                label: const Text('跨群組統計'),
+              ),
+              if (groups.isNotEmpty) _Summary(groups: groups),
+              const SizedBox(height: 12),
+              _ModeSwitch(
+                selected: archived ? 1 : 0,
+                items: const [
+                  ('使用中', Icons.folder_open_outlined),
+                  ('已封存', Icons.archive_outlined),
+                ],
+                onSelect: (v) => setState(() => archived = v == 1),
+              ),
+              const SizedBox(height: 12),
+              if (visible.isEmpty)
+                EmptyCard(
+                  Icons.folder_open_outlined,
+                  archived ? '沒有封存的群組' : '還沒有群組',
+                  archived ? '已結清的群組可在群組明細封存。' : '建立群組後就能登記成員與共同消費。',
+                  action: archived
+                      ? null
+                      : OutlinedButton(
+                          onPressed: () => _createGroup(context),
+                          child: const Text('建立群組'),
+                        ),
+                ),
+              for (final g in visible) _GroupCard(g),
+            ],
+          ),
+          2 => const PersonalExpensesView(key: PageStorageKey('home-expenses')),
+          _ => const _Settings(key: PageStorageKey('home-settings')),
+        },
+      ),
+      bottomNavigationBar: _TabBarSurface(
+        index: tab,
+        child: NavigationBar(
+          backgroundColor: Colors.transparent,
+          indicatorColor: Colors.transparent,
+          animationDuration: WarmMotion.reduced(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 220),
+          selectedIndex: tab,
+          onDestinationSelected: (v) {
+            if (tab == v) return;
+            WarmMotion.select();
+            setState(() => tab = v);
+          },
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.restaurant_outlined),
+              selectedIcon: Icon(Icons.restaurant),
+              label: '聚餐',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.groups_outlined),
+              selectedIcon: Icon(Icons.groups),
+              label: '群組',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.receipt_long_outlined),
+              selectedIcon: Icon(Icons.receipt_long),
+              label: '我的支出',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.settings_outlined),
+              selectedIcon: Icon(Icons.settings),
+              label: '設定',
+            ),
           ],
         ),
-        1 => PageBody(
-          key: const PageStorageKey('home-groups'),
-          children: [
-            FilledButton.icon(
-              onPressed: () => quickExpense(active),
-              icon: const Icon(Icons.add),
-              label: const Text('新增消費'),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () =>
-                  openPage<void>(context, const _GroupStatistics()),
-              icon: const Icon(Icons.bar_chart_outlined),
-              label: const Text('跨群組統計'),
-            ),
-            if (groups.isNotEmpty) _Summary(groups: groups),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              children: [
-                ChoiceChip(
-                  label: const Text('使用中'),
-                  selected: !archived,
-                  onSelected: (_) => setState(() => archived = false),
-                ),
-                ChoiceChip(
-                  label: const Text('已封存'),
-                  selected: archived,
-                  onSelected: (_) => setState(() => archived = true),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (visible.isEmpty)
-              EmptyCard(
-                Icons.folder_open_outlined,
-                archived ? '沒有封存的群組' : '還沒有群組',
-                archived ? '已結清的群組可在群組明細封存。' : '建立群組後就能登記成員與共同消費。',
-                action: archived
-                    ? null
-                    : OutlinedButton(
-                        onPressed: () => _createGroup(context),
-                        child: const Text('建立群組'),
+      ),
+    );
+  }
+}
+
+class _MealWelcome extends StatelessWidget {
+  const _MealWelcome();
+
+  @override
+  Widget build(BuildContext context) => WarmPanel(
+    padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            final size = width >= 330 ? 28.0 : 21.0;
+            final compact =
+                MediaQuery.textScalerOf(context).scale(size) * 5.25 >
+                    width * .60 ||
+                MediaQuery.sizeOf(context).height < 450;
+            if (compact) {
+              return const Padding(
+                padding: EdgeInsets.only(bottom: 6),
+                child: TableArt(TablePicture.hotpot, height: 72),
+              );
+            }
+            final textWidth =
+                MediaQuery.textScalerOf(context).scale(size) * 5.25;
+            return Padding(
+              padding: const EdgeInsets.only(left: 6, bottom: 6),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: textWidth,
+                    child: Text(
+                      '今天這餐，\n一起分吧！',
+                      style: TextStyle(
+                        fontSize: size,
+                        height: 1.32,
+                        fontWeight: FontWeight.w900,
                       ),
+                    ),
+                  ),
+                  const Expanded(
+                    child: TableArt(TablePicture.hotpot, height: 148),
+                  ),
+                ],
               ),
-            for (final g in visible) _GroupCard(g),
-          ],
+            );
+          },
         ),
-        2 => const PersonalExpensesView(key: PageStorageKey('home-expenses')),
-        _ => const _Settings(key: PageStorageKey('home-settings')),
-      },
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: tab,
-        onDestinationSelected: (v) => setState(() => tab = v),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.restaurant_outlined),
-            selectedIcon: Icon(Icons.restaurant),
-            label: '聚餐',
+        FilledButton(
+          onPressed: () {
+            WarmMotion.select();
+            openPage<void>(context, const QuickMealScreen());
+          },
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            minimumSize: const Size(48, 54),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.groups_outlined),
-            selectedIcon: Icon(Icons.groups),
-            label: '群組',
+          child: const Row(
+            children: [
+              Icon(Icons.restaurant_rounded, size: 23),
+              SizedBox(width: 10),
+              Expanded(child: Text('開始聚餐分帳')),
+              Icon(Icons.arrow_forward_rounded),
+            ],
           ),
-          NavigationDestination(
-            icon: Icon(Icons.receipt_long_outlined),
-            selectedIcon: Icon(Icons.receipt_long),
-            label: '我的支出',
+        ),
+      ],
+    ),
+  );
+}
+
+/// The actual Material destinations still provide focus, selection and semantics.
+class _TabBarSurface extends StatelessWidget {
+  const _TabBarSurface({required this.index, required this.child});
+  final int index;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: colors.surface,
+      clipBehavior: Clip.antiAlias,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: SafeArea(
+              top: false,
+              child: AnimatedAlign(
+                duration: WarmMotion.reduced(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                alignment: AlignmentDirectional(-1 + 2 * index / 3, -0.45),
+                child: FractionallySizedBox(
+                  widthFactor: .25,
+                  child: Center(
+                    heightFactor: 1,
+                    child: Container(
+                      width: 64,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: colors.primaryContainer,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings),
-            label: '設定',
-          ),
+          child,
         ],
       ),
+    );
+  }
+}
+
+class _ModeSwitch extends StatelessWidget {
+  const _ModeSwitch({
+    required this.selected,
+    required this.items,
+    required this.onSelect,
+  });
+  final int selected;
+  final List<(String, IconData)> items;
+  final ValueChanged<int>? onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final vertical =
+            constraints.maxWidth / 2 <
+            MediaQuery.textScalerOf(context).scale(15) * 4 + 72;
+        Widget choice(int index) {
+          final active = selected == index;
+          final (label, icon) = items[index];
+          return ChoiceChip(
+            selected: active,
+            label: Text(label),
+            showCheckmark: false,
+            avatar: Icon(
+              active ? Icons.check_rounded : icon,
+              size: 18,
+              color: active
+                  ? colors.onPrimaryContainer
+                  : colors.onSurfaceVariant,
+            ),
+            labelStyle: TextStyle(
+              color: active ? colors.onPrimaryContainer : colors.onSurface,
+              fontWeight: active ? FontWeight.bold : FontWeight.w500,
+            ),
+            side: vertical ? null : BorderSide.none,
+            backgroundColor: vertical ? colors.surface : Colors.transparent,
+            disabledColor: Colors.transparent,
+            selectedColor: vertical
+                ? colors.primaryContainer
+                : Colors.transparent,
+            onSelected: onSelect == null
+                ? null
+                : (_) {
+                    if (!active) {
+                      WarmMotion.select();
+                      onSelect!(index);
+                    }
+                  },
+          );
+        }
+
+        if (vertical) {
+          return Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [choice(0), choice(1)],
+          );
+        }
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: colors.outlineVariant),
+          ),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: AnimatedAlign(
+                    duration: WarmMotion.reduced(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 210),
+                    curve: Curves.easeOutCubic,
+                    alignment: selected == 0
+                        ? AlignmentDirectional.centerStart
+                        : AlignmentDirectional.centerEnd,
+                    child: FractionallySizedBox(
+                      widthFactor: .5,
+                      heightFactor: 1,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: colors.primaryContainer,
+                          borderRadius: LedgerStyle.fieldRadius,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Theme(
+                data: Theme.of(context)
+                    .copyWith(canvasColor: Colors.transparent),
+                child: Row(
+                  children: [
+                    for (var i = 0; i < 2; i++) Expanded(child: choice(i)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -259,6 +514,9 @@ class _GroupStatistics extends StatelessWidget {
             Card(
               child: ExpansionTile(
                 key: PageStorageKey(g.id),
+                leading: MediaQuery.textScalerOf(context).scale(16) > 19
+                    ? null
+                    : TableIcon(categoryIcon(g.category)),
                 title: Text(g.name),
                 subtitle: LedgerAmount(
                   '群組總消費 · ${Money.format(g.totalExpense)}',
@@ -273,15 +531,21 @@ class _GroupStatistics extends StatelessWidget {
 }
 
 class _ExampleEntry extends StatelessWidget {
-  const _ExampleEntry({required this.title, required this.subtitle});
+  const _ExampleEntry({
+    required this.title,
+    required this.subtitle,
+    this.home = false,
+  });
+  final bool home;
 
   final String title;
   final String subtitle;
 
   @override
   Widget build(BuildContext context) => ListTile(
-    leading: const Icon(Icons.school_outlined),
-    title: Text(title),
+    contentPadding: EdgeInsets.symmetric(horizontal: home ? 6 : 16),
+    leading: const TableArt(TablePicture.book, width: 38, height: 38),
+    title: Text(title, style: Theme.of(context).textTheme.titleMedium),
     subtitle: Text(subtitle),
     trailing: const Icon(Icons.chevron_right),
     onTap: () => openPage<void>(context, const QuickMealExampleScreen()),
@@ -296,14 +560,14 @@ class _Summary extends StatelessWidget {
     final totals = BalanceService.overview(groups);
     final net = totals.net;
     final colors = Theme.of(context).colorScheme;
-    return Card(
-      child: Padding(
-        padding: LedgerStyle.inset,
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: WarmPanel(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Wrap(
-              spacing: 32,
+              spacing: 36,
               runSpacing: 8,
               children: [
                 _Metric(
@@ -318,14 +582,20 @@ class _Summary extends StatelessWidget {
                 ),
               ],
             ),
-            const Divider(height: 24),
-            const Text('我的淨餘額'),
-            LedgerAmount.detail(
-              '${net < 0
-                  ? '−'
-                  : net > 0
-                  ? '+'
-                  : ''}${Money.format(net.abs())}',
+            const Divider(height: 20),
+            Wrap(
+              spacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text('我的淨餘額'),
+                LedgerAmount.detail(
+                  '${net < 0
+                      ? '−'
+                      : net > 0
+                      ? '+'
+                      : ''}${Money.format(net.abs())}',
+                ),
+              ],
             ),
             if (totals.payable > 0 && totals.receivable > 0)
               const Text('各群組分開還款，應付和應收不會互相抵銷。'),
@@ -422,7 +692,6 @@ class _SettingsState extends State<_Settings> {
   @override
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
-    final colors = Theme.of(context).colorScheme;
     return PageBody(
       children: [
         const SectionTitle('朋友與轉帳'),
@@ -430,7 +699,7 @@ class _SettingsState extends State<_Settings> {
           child: Column(
             children: [
               ListTile(
-                leading: const Icon(Icons.contacts_outlined),
+                leading: const TableIcon(Icons.contacts_outlined),
                 title: const Text('常用朋友'),
                 subtitle: Text('${c.data.activeFriends.length} 位朋友'),
                 trailing: const Icon(Icons.chevron_right),
@@ -438,7 +707,10 @@ class _SettingsState extends State<_Settings> {
               ),
               const Divider(height: 1, indent: 56),
               ListTile(
-                leading: const Icon(Icons.account_balance_outlined),
+                leading: const TableIcon(
+                  Icons.account_balance_outlined,
+                  accent: true,
+                ),
                 title: Text(bankSettingsTitle),
                 subtitle: Text(c.data.selectedBank?.label ?? '尚未選擇'),
                 trailing: const Icon(Icons.chevron_right),
@@ -452,7 +724,7 @@ class _SettingsState extends State<_Settings> {
           child: Column(
             children: [
               ListTile(
-                leading: const Icon(Icons.file_present_outlined),
+                leading: const TableIcon(Icons.file_present_outlined),
                 title: const Text('備份與還原'),
                 subtitle: const Text('匯出帳本檔案，或從備份檔還原'),
                 trailing: const Icon(Icons.chevron_right),
@@ -465,54 +737,45 @@ class _SettingsState extends State<_Settings> {
         ),
         const SectionTitle('個人偏好'),
         Card(
-          child: ListTile(
-            leading: const Icon(Icons.person_outline),
-            title: const Text('我的預設名稱'),
-            subtitle: Text(c.data.defaultName),
-            trailing: const Icon(Icons.edit_outlined),
-            onTap: () => editName(
-              context,
-              title: '我的預設名稱',
-              initial: c.data.defaultName,
-              save: (name) => c.change((repo) => repo.setDefaultName(name)),
-            ),
+          child: Column(
+            children: [
+              ListTile(
+                leading: const TableAvatar(id: quickMealSelfId),
+                title: const Text('我的頭像'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () =>
+                    pickAvatar(context, quickMealSelfId, c.data.defaultName),
+              ),
+              const Divider(height: 1, indent: 56),
+              ListTile(
+                leading: const TableIcon(Icons.badge_outlined),
+                title: const Text('我的預設名稱'),
+                subtitle: Text(c.data.defaultName),
+                trailing: const Icon(Icons.edit_outlined),
+                onTap: () => editName(
+                  context,
+                  title: '我的預設名稱',
+                  initial: c.data.defaultName,
+                  save: (name) => c.change((repo) => repo.setDefaultName(name)),
+                ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
         Text('外觀', style: Theme.of(context).textTheme.titleSmall),
         const SizedBox(height: 4),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: AppAppearance.values.map((mode) {
-            final selected = c.data.appearance == mode;
-            final foreground = selected
-                ? colors.onPrimaryContainer
-                : colors.onSurface;
-            final (label, icon) = switch (mode) {
-              AppAppearance.light => ('光亮模式', Icons.light_mode_outlined),
-              AppAppearance.dark => ('黑暗模式', Icons.dark_mode_outlined),
-            };
-            return ChoiceChip(
-              label: Text(label),
-              selected: selected,
-              backgroundColor: colors.surface,
-              selectedColor: colors.primaryContainer,
-              disabledColor: selected
-                  ? colors.primaryContainer
-                  : colors.surface,
-              labelStyle: TextStyle(color: foreground),
-              avatar: Icon(
-                selected ? Icons.check : icon,
-                size: 18,
-                color: foreground,
-              ),
-              showCheckmark: false,
-              onSelected: savingAppearance
-                  ? null
-                  : (_) => selectAppearance(mode),
-            );
-          }).toList(),
+        _ModeSwitch(
+          selected: c.data.appearance == AppAppearance.light ? 0 : 1,
+          items: const [
+            ('光亮模式', Icons.light_mode_outlined),
+            ('黑暗模式', Icons.dark_mode_outlined),
+          ],
+          onSelect: savingAppearance
+              ? null
+              : (v) => selectAppearance(
+                  v == 0 ? AppAppearance.light : AppAppearance.dark,
+                ),
         ),
         const SectionTitle('關於帳本'),
         const Card(

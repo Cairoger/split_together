@@ -7,6 +7,7 @@ import '../bank_launcher.dart';
 import '../domain.dart';
 import '../state.dart';
 import '../ui.dart';
+import '../warm_ui.dart';
 
 String get bankSettingsTitle => BankLauncher.android ? '常用轉帳 App' : '我的轉帳 App';
 
@@ -93,7 +94,11 @@ class _BankPickerState extends State<_BankPicker> {
             ),
           for (final b in matches)
             ListTile(
-              title: Text(b.label),
+              leading: const TableIcon(Icons.account_balance_outlined),
+              title: Text(
+                b.label,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
               subtitle: Text(
                 [
                   bankSearchTerms(b),
@@ -482,7 +487,17 @@ class _BankAppScreenState extends State<BankAppScreen> {
       appBar: AppBar(title: Text(bankSettingsTitle)),
       body: PageBody(
         children: [
-          const Text('只在這台裝置記住你選的銀行，不掃描手機、不綁定帳戶。預設銀行可在分帳結果切換。'),
+          const WarmPanel(
+            child: Row(
+              children: [
+                Icon(Icons.verified_user_outlined, size: 30),
+                SizedBox(width: 14),
+                Expanded(
+                  child: Text('只在這台裝置記住你選的銀行，不掃描手機、不綁定帳戶。預設銀行可在分帳結果切換。'),
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 16),
           FilledButton.icon(
             onPressed: busy || favorites.length == bankApps.length
@@ -500,9 +515,18 @@ class _BankAppScreenState extends State<BankAppScreen> {
               ),
             ),
           if (favorites.isEmpty) const SectionTitle('尚未新增常用銀行'),
+          const SizedBox(height: 12),
           for (final b in favorites)
             ListTile(
-              title: Text(b.label),
+              leading: const TableIcon(Icons.account_balance_outlined),
+              title: Text(
+                b.label,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              selected: b == selected,
+              shape: const RoundedRectangleBorder(
+                borderRadius: LedgerStyle.radius,
+              ),
               subtitle: b == selected
                   ? const Text('預設銀行')
                   : Align(
@@ -557,7 +581,7 @@ class _BankAppScreenState extends State<BankAppScreen> {
               child: ListTile(
                 title: Text(choice.label),
                 selected: choice.id == current?.id,
-                leading: const Icon(Icons.account_balance_outlined),
+                leading: const TableIcon(Icons.account_balance_outlined),
                 trailing: choice.id == current?.id
                     ? const Icon(Icons.check, semanticLabel: '已選取')
                     : null,

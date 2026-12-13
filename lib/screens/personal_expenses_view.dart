@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../domain.dart';
 import '../state.dart';
 import '../ui.dart';
+import '../warm_ui.dart';
 import 'quick_meal_result_screen.dart';
 import 'quick_meal_screen.dart';
 
@@ -16,6 +17,7 @@ class PersonalExpensesView extends StatefulWidget {
 class _PersonalExpensesViewState extends State<PersonalExpensesView> {
   static const _monthId = 'personal-expenses-month';
   DateTime? _selected;
+  double _direction = 0;
 
   @override
   void didChangeDependencies() {
@@ -28,6 +30,10 @@ class _PersonalExpensesViewState extends State<PersonalExpensesView> {
   void _select(DateTime? month) {
     PageStorage.maybeOf(context)
         ?.writeState(context, month, identifier: _monthId);
+    final now = DateTime.now();
+    final current = DateTime(now.year, now.month);
+    _direction = (month ?? current).compareTo(_selected ?? current).toDouble();
+    if (_direction != 0) WarmMotion.select();
     setState(() => _selected = month);
   }
 
@@ -38,6 +44,9 @@ class _PersonalExpensesViewState extends State<PersonalExpensesView> {
       year,
       for (final meal in meals) meal.mealDate.year,
     }.toList()..sort();
+    final cellWidth = MediaQuery.textScalerOf(context).scale(14) > 18
+        ? 116.0
+        : 76.0;
     final picked = await showDialog<DateTime>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -69,10 +78,39 @@ class _PersonalExpensesViewState extends State<PersonalExpensesView> {
                   for (var m = 1; m <= 12; m++)
                     Semantics(
                       selected: month.year == year && month.month == m,
-                      child: OutlinedButton(
-                        onPressed: () =>
-                            Navigator.pop(context, DateTime(year, m)),
-                        child: Text('$m 月'),
+                      child: SizedBox(
+                        width: cellWidth,
+                        child: OutlinedButton(
+                          style: month.year == year && month.month == m
+                              ? OutlinedButton.styleFrom(
+                                  padding: EdgeInsets.zero,
+                                  foregroundColor: Theme.of(context)
+                                      .colorScheme
+                                      .onPrimaryContainer,
+                                  backgroundColor: Theme.of(context)
+                                      .colorScheme
+                                      .primaryContainer,
+                                  side: BorderSide(
+                                    width: 2,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .primary,
+                                  ),
+                                )
+                              : OutlinedButton.styleFrom(
+                                  padding: EdgeInsets.zero,
+                                ),
+                          onPressed: () =>
+                              Navigator.pop(context, DateTime(year, m)),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (month.year == year && month.month == m)
+                                const Icon(Icons.check, size: 16),
+                              Flexible(child: Text('$m 月')),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                 ],
@@ -150,98 +188,118 @@ class _PersonalExpensesViewState extends State<PersonalExpensesView> {
     final pendingCount = _pendingMeals(data.quickMeals, month).length;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return PageBody(
-      key: PageStorageKey(month),
-      children: [
-        Row(
-          children: [
-            IconButton(
-              tooltip: '上個月',
-              onPressed: () => _select(DateTime(month.year, month.month - 1)),
-              icon: const Icon(Icons.chevron_left),
-            ),
-            Expanded(
-              child: Tooltip(
-                message: '選擇年月',
-                child: TextButton(
-                  onPressed: () => _pickMonth(month, data.quickMeals),
-                  child: Text(
-                    '${month.year} 年 ${month.month} 月',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.titleMedium,
+    return WarmReveal(
+      token: month,
+      offset: Offset(_direction * 18, 0),
+      child: PageBody(
+        key: PageStorageKey(month),
+        children: [
+          Row(
+            children: [
+              IconButton(
+                tooltip: '上個月',
+                onPressed: () => _select(DateTime(month.year, month.month - 1)),
+                icon: const Icon(Icons.chevron_left),
+              ),
+              Expanded(
+                child: Tooltip(
+                  message: '選擇年月',
+                  child: TextButton(
+                    onPressed: () => _pickMonth(month, data.quickMeals),
+                    child: Text(
+                      '${month.year} 年 ${month.month} 月',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.titleMedium,
+                    ),
                   ),
                 ),
               ),
-            ),
-            IconButton(
-              tooltip: '下個月',
-              onPressed: () => _select(DateTime(month.year, month.month + 1)),
-              icon: const Icon(Icons.chevron_right),
-            ),
-          ],
-        ),
-        if (month != current)
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: () => _select(null),
-              child: const Text('回到本月'),
-            ),
+              IconButton(
+                tooltip: '下個月',
+                onPressed: () => _select(DateTime(month.year, month.month + 1)),
+                icon: const Icon(Icons.chevron_right),
+              ),
+            ],
           ),
-        Card(
-          color: colors.primaryContainer,
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${month.month} 月我的餐費',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: colors.onPrimaryContainer,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                LedgerAmount(
-                  Money.format(expenses.monthTotal),
-                  prominent: true,
-                  color: colors.onPrimaryContainer,
-                ),
-              ],
+          if (month != current)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => _select(null),
+                child: const Text('回到本月'),
+              ),
             ),
-          ),
-        ),
-        if (pendingCount > 0)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              onPressed: () =>
-                  openPage<void>(context, _PendingMealsScreen(month: month)),
-              child: Text('這個月有 $pendingCount 餐尚未記入｜查看'),
-            ),
-          ),
-        const SectionTitle('當月支出明細'),
-        if (expenses.meals.isEmpty) _empty(data.quickMeals, pendingCount > 0),
-        for (final meal in expenses.meals)
           Card(
-            child: ListTile(
-              key: ValueKey('personal-expense-${meal.id}'),
-              title: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 8,
+            color: Colors.transparent,
+            shape: const RoundedRectangleBorder(
+              borderRadius: LedgerStyle.radius,
+            ),
+            child: WarmPanel(
+              padding: const EdgeInsets.all(20),
+              child: Row(
                 children: [
-                  LedgerAmount(Money.format(meal.selfShare)),
-                  Text(meal.displayTitle),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${month.month} 月我的餐費',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: colors.onPrimaryContainer,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        LedgerAmount(
+                          Money.format(expenses.monthTotal),
+                          prominent: true,
+                          color: colors.onPrimaryContainer,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (MediaQuery.sizeOf(context).width >= 355 &&
+                      MediaQuery.textScalerOf(context).scale(16) <= 19 &&
+                      Money.format(expenses.monthTotal).length <= 11)
+                    const TableArt(TablePicture.purse, width: 104, height: 88),
                 ],
               ),
-              subtitle: Text('${shortDate(meal.mealDate)} · 餐飲'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () =>
-                  openPage<void>(context, QuickMealResultScreen(meal: meal)),
             ),
           ),
-      ],
+          if (pendingCount > 0)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () =>
+                    openPage<void>(context, _PendingMealsScreen(month: month)),
+                child: Text('這個月有 $pendingCount 餐尚未記入｜查看'),
+              ),
+            ),
+          const SectionTitle('當月支出明細'),
+          if (expenses.meals.isEmpty) _empty(data.quickMeals, pendingCount > 0),
+          for (final meal in expenses.meals)
+            Card(
+              child: ListTile(
+                key: ValueKey('personal-expense-${meal.id}'),
+                leading: MediaQuery.textScalerOf(context).scale(16) > 19
+                    ? null
+                    : TableArt(mealPicture(meal.title), width: 44, height: 44),
+                title: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    LedgerAmount(Money.format(meal.selfShare)),
+                    Text(meal.displayTitle),
+                  ],
+                ),
+                subtitle: Text('${shortDate(meal.mealDate)} · 餐飲'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () =>
+                    openPage<void>(context, QuickMealResultScreen(meal: meal)),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

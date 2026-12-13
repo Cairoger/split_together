@@ -4,6 +4,15 @@
         android:allowBackup="false"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <provider
+            android:name=".MealImageProvider"
+            android:authorities="${applicationId}.meal-images"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/meal_image_paths" />
+        </provider>
         <activity
             android:name=".MainActivity"
             android:exported="true"

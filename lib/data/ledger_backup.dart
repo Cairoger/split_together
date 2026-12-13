@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 
 import '../domain.dart';
+import 'meal_extras_codec.dart';
 
 typedef _Row = Map<String, Object?>;
 
@@ -21,18 +22,19 @@ final class LedgerBackup {
 
   static const maxBytes = 32 * 1024 * 1024;
   static const _format = 'SplitTogether-Ledger';
-  static const _latestVersion = 4;
+  static const _latestVersion = 5;
 
   // 沒有新版欄位的帳本仍可匯給支援格式 3 的裝置。
-  static int _versionFor(AppData data) =>
-      data.quickMeals.any(
-            (m) => m.explicitMealDate != null || m.title.isNotEmpty,
-          ) ||
-          data.groups.any(
-            (g) => g.expenses.any(
-              (e) => e.method == SplitMethod.equal && e.inputs.isNotEmpty,
-            ),
-          )
+  static int _versionFor(AppData data) => !data.mealExtras.isEmpty
+      ? 5
+      : data.quickMeals.any(
+              (m) => m.explicitMealDate != null || m.title.isNotEmpty,
+            ) ||
+            data.groups.any(
+              (g) => g.expenses.any(
+                (e) => e.method == SplitMethod.equal && e.inputs.isNotEmpty,
+              ),
+            )
       ? 4
       : 3;
   final AppData data;
@@ -65,7 +67,11 @@ final class LedgerBackup {
     }
     final row = _fields(json, 'format version createdAt data sha256');
     final date = _date(row['createdAt']);
-    final data = _fields(row['data'], 'currency groups friends quickMeals');
+    const baseFields = 'currency groups friends quickMeals';
+    final data = _fields(
+      row['data'],
+      version >= 5 ? '$baseFields mealExtras' : baseFields,
+    );
     if (row['sha256'] != await _checksum(_content(version, date, data))) {
       throw const FormatException('備份完整性檢查失敗，請選擇其他備份。');
     }
@@ -142,6 +148,7 @@ String _unique(Object? value, Set<String> seen) {
 
 _Row _writeData(AppData data, int version) => {
   'currency': 'TWD',
+  if (version >= 5) 'mealExtras': MealExtrasCodec.encode(data.mealExtras),
   'friends': [
     for (final f in data.friends)
       {'id': f.id, 'name': f.name, 'archived': f.isArchived},
@@ -319,6 +326,9 @@ AppData _readData(_Row data, int version) {
     groups: groups,
     friends: friends,
     quickMeals: meals,
+    mealExtras: version >= 5
+        ? MealExtrasCodec.decodeBackup(data['mealExtras'], friendIds, meals)
+        : const MealExtras.empty(),
   );
 }
 

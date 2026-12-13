@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'dart:math' as math;
 
 part 'quick_meal.dart';
+part 'meal_extras.dart';
 
 enum SplitMethod { equal, exact, percent, weight }
 
@@ -165,6 +166,7 @@ class AppData {
     this.friends = const [],
     this.bankApp,
     this.favoriteBankIds = const [],
+    this.mealExtras = const MealExtras.empty(),
     Iterable<QuickMeal> quickMeals = const [],
   }) : _storedMeals = List.unmodifiable(quickMeals);
   final String defaultName;
@@ -173,6 +175,11 @@ class AppData {
   final List<SavedFriend> friends;
   final BankAppChoice? bankApp;
   final List<String> favoriteBankIds;
+  final MealExtras mealExtras;
+  Map<String, AvatarChoice> get avatars => mealExtras.avatars;
+  List<MealPreset> get mealPresets => mealExtras.presets;
+  MealProgress progressFor(QuickMeal meal) =>
+      MealProgress(meal, mealExtras.marks[meal.id] ?? const []);
   final List<Ledger> groups;
   // 保留本機寫入順序，兩筆時間戳相同時仍可區分先後。
   final List<QuickMeal> _storedMeals;

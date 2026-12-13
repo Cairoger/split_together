@@ -96,6 +96,8 @@ class _DeleteMealDialogState extends State<_DeleteMealDialog> {
             ),
             Text('用餐日期　${shortDate(meal.mealDate)}'),
             Text('帳單總額　${Money.format(meal.total)}'),
+            if (widget.controller.data.mealExtras.marks.containsKey(meal.id))
+              const Text('這餐的收付款標記也會移除，實際付款不會撤回。'),
             if (meal.recordedAsPersonalExpense)
               Padding(
                 padding: const EdgeInsets.only(top: 8),

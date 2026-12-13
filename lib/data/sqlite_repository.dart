@@ -7,6 +7,7 @@ import 'package:sqflite/sqflite.dart';
 import '../domain.dart';
 import 'account_cipher.dart';
 import 'ledger_backup.dart';
+import 'meal_extras_codec.dart';
 import 'repository.dart';
 import 'schema.dart';
 
@@ -57,6 +58,93 @@ class SqliteSplitRepository extends LedgerRepository {
     };
   }
 
+  static const _extrasKey = 'meal_choices_v1';
+  static const _marksPrefix = 'meal_marks_v1:';
+
+  // 每餐各存一列，避免歷年收付款紀錄累積成一筆過大的 SQLite 欄位。
+  MealExtras _readExtras(Map<String, String> settings) {
+    final choices = settings[_extrasKey];
+    final marks = {
+      for (final e in settings.entries)
+        if (e.key.startsWith(_marksPrefix))
+          e.key.substring(_marksPrefix.length): jsonDecode(e.value),
+    };
+    if (choices == null && marks.isEmpty) return const MealExtras.empty();
+    return MealExtrasCodec.decode({
+      if (choices == null) ...{
+        'avatars': <String, Object?>{},
+        'presets': [],
+      } else
+        ...(jsonDecode(choices) as Map<String, dynamic>),
+      'marks': marks,
+    });
+  }
+
+  void _putExtras(
+    Batch batch,
+    MealExtras extras, {
+    String? mealId,
+    bool restoring = false,
+  }) {
+    void put(String key, Object? value) {
+      if (value == null) {
+        batch.delete('app_settings', where: 'key = ?', whereArgs: [key]);
+      } else {
+        batch.insert('app_settings', {
+          'key': key,
+          'value': jsonEncode(value),
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    }
+
+    final json = MealExtrasCodec.encode(extras);
+    final marks = json.remove('marks') as Map<String, Object?>;
+    if (mealId != null) {
+      put('$_marksPrefix$mealId', marks[mealId]);
+    } else {
+      put(
+        _extrasKey,
+        extras.avatars.isEmpty && extras.presets.isEmpty ? null : json,
+      );
+      if (restoring) {
+        for (final e in marks.entries) {
+          put('$_marksPrefix${e.key}', e.value);
+        }
+      }
+    }
+  }
+
+  @override
+  Future<void> changeMealExtras(
+    MealExtras Function(MealExtras, Set<String>, QuickMeal?) change, {
+    String? mealId,
+  }) async {
+    final db = await _database;
+    await db.transaction((tx) async {
+      final settings = await tx.query(
+        'app_settings',
+        where: 'key = ?',
+        whereArgs: [mealId == null ? _extrasKey : '$_marksPrefix$mealId'],
+      );
+      final extras = _readExtras({
+        for (final row in settings)
+          row['key'] as String: row['value'] as String,
+      });
+      final active = {
+        quickMealSelfId,
+        if (mealId == null)
+          for (final friend in await _loadFriends(tx))
+            if (!friend.isArchived) friend.id,
+      };
+      final meal = mealId == null
+          ? null
+          : (await _loadQuickMeals(tx, id: mealId)).firstOrNull;
+      final batch = tx.batch();
+      _putExtras(batch, change(extras, active, meal), mealId: mealId);
+      await batch.commit(noResult: true);
+    });
+  }
+
   @override
   Future<AppData> load() async {
     final db = await _database;
@@ -65,6 +153,7 @@ class SqliteSplitRepository extends LedgerRepository {
       final banks = _decodeBanks(settings['bank_app']);
       return AppData(
         defaultName: settings['default_name'] ?? '我',
+        mealExtras: _readExtras(settings),
         hasSeenExampleResult: settings['example_result_seen'] == 'true',
         appearance: settings['appearance'] == AppAppearance.dark.name
             ? AppAppearance.dark
@@ -110,6 +199,7 @@ class SqliteSplitRepository extends LedgerRepository {
     final data = await db.transaction(
       (tx) async => AppData(
         defaultName: '我',
+        mealExtras: _readExtras(await _settings(tx)),
         friends: await _loadFriends(tx),
         groups: await _loadGroups(tx),
         quickMeals: await _loadQuickMeals(tx),
@@ -162,6 +252,12 @@ class SqliteSplitRepository extends LedgerRepository {
       }
       for (final meal in backup.data.quickMeals) {
         _insertQuickMeal(batch, meal);
+      }
+      if (!backup.data.mealExtras.isEmpty) {
+        final extras = backup.data.mealExtras.restoredOver(
+          _readExtras(await _settings(tx)),
+        );
+        _putExtras(batch, extras, restoring: true);
       }
       await batch.commit(noResult: true);
     });
@@ -249,6 +345,11 @@ class SqliteSplitRepository extends LedgerRepository {
     await db.transaction((tx) async {
       final saved = await _loadQuickMeals(tx, id: expected.id);
       verifyQuickMealDeletion(saved.firstOrNull, expected);
+      await tx.delete(
+        'app_settings',
+        where: 'key = ?',
+        whereArgs: ['$_marksPrefix${expected.id}'],
+      );
       // 個人記帳旗標在主列，出席、交付和找零明細由外鍵一併移除。
       final deleted = await tx.delete(
         'quick_meals',

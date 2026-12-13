@@ -5,6 +5,7 @@ import '../services/backup_file_picker.dart';
 import '../services/ledger_backup_service.dart';
 import '../state.dart';
 import '../ui.dart';
+import '../warm_ui.dart';
 
 class BackupScreen extends StatefulWidget {
   const BackupScreen({
@@ -58,6 +59,10 @@ class _BackupScreenState extends State<BackupScreen> {
             Text(_summary(preview)),
             const SectionTitle('會還原'),
             const Text('依檔案內容還原群組、成員、消費、分攤、還款、常用朋友與封存狀態，以及聚餐、付款、找零和已記入的餐費。'),
+            if (!preview.data.mealExtras.isEmpty)
+              Text(
+                '收付款標記 ${preview.data.mealExtras.marks.values.fold<int>(0, (n, rows) => n + rows.length)} 筆、常用聚餐組合 ${preview.data.mealPresets.length} 組、自訂頭像 ${preview.data.avatars.length} 個。',
+              ),
             const SectionTitle('需重新設定'),
             const Text('專用收款帳號欄、常用轉帳 App 和裝置外觀不在備份內。換機後請重新設定，本機已有的偏好會保留。'),
           ],
@@ -113,12 +118,27 @@ class _BackupScreenState extends State<BackupScreen> {
               )
             else ...[
               const SectionTitle('手動檔案備份'),
-              const ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.file_present_outlined),
-                title: Text('備份檔是未加密的 JSON，內含姓名、金額及備註，請妥善保存。銀行收款欄位與裝置設定不會匯出。'),
-                subtitle: Text(
-                  '要留在本機，可選裝置的「下載」資料夾。備份檔用於還原整本帳。請用聚餐結果的「分享分帳清單」傳給朋友。',
+              const WarmPanel(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.file_present_outlined),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '備份前請留意',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: 10),
+                    Text('備份檔是未加密的 JSON，內含姓名、金額及備註，請妥善保存。銀行收款欄位與裝置設定不會匯出。'),
+                    SizedBox(height: 8),
+                    Text('要留在本機，可選裝置的「下載」資料夾。備份檔用於還原整本帳。請用聚餐結果的「分享分帳清單」傳給朋友。'),
+                  ],
                 ),
               ),
               const SizedBox(height: 12),

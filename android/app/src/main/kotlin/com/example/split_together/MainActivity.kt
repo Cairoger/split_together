@@ -12,6 +12,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val backupFiles by lazy { FileBackupPicker(this) }
+    private val mealImages by lazy { MealImageShare(this) }
     private val officialPackages = setOf(
         "com.chinatrust.mobilebank", "tw.com.taishinbank.mobile", "tw.gov.post.mpost"
     )
@@ -20,6 +21,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         // 舊版僅用這份偏好儲存連結帳戶名稱與備份時間，與 SQLite 帳本分開。
         applicationContext.deleteSharedPreferences("drive_backup")
+        mealImages.cleanExpired()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "split_together/backup_file_picker")
             .setMethodCallHandler(backupFiles::handle)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "split_together/bank_launcher")
@@ -29,6 +31,10 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun handleMealShare(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "shareImage") {
+            mealImages.share(call.arguments as? ByteArray, result)
+            return
+        }
         if (call.method != "shareText") {
             result.notImplemented()
             return
@@ -116,6 +122,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        mealImages.close()
         backupFiles.close()
         super.onDestroy()
     }

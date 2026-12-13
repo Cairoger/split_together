@@ -24,6 +24,18 @@ abstract interface class SplitRepository {
   Future<void> updateQuickMeal(QuickMeal original, QuickMeal updated);
   Future<void> deleteQuickMeal(QuickMeal expected);
   Future<void> setQuickMealPersonalExpense(String mealId, bool recorded);
+  Future<void> setMealTransfer(
+    QuickMeal expected,
+    MealTransferMark mark,
+    bool confirmed,
+  );
+  Future<void> setAvatar(String personId, AvatarChoice? choice);
+  Future<void> saveMealPreset({
+    String? id,
+    required String name,
+    required List<String> memberIds,
+  });
+  Future<void> deleteMealPreset(String id);
   Future<void> setBankApp(
     BankAppChoice? choice, {
     List<String> favorites = const [],
@@ -107,6 +119,88 @@ class QuickMealConflict extends FormatException {
 /// Each storage implementation applies these changes to the latest committed
 /// group in one atomic operation, including checking current balances.
 abstract class LedgerRepository implements SplitRepository {
+  Future<void> changeMealExtras(
+    MealExtras Function(MealExtras, Set<String>, QuickMeal?) change, {
+    String? mealId,
+  });
+
+  @override
+  Future<void> setMealTransfer(
+    QuickMeal expected,
+    MealTransferMark mark,
+    bool confirmed,
+  ) => changeMealExtras((extras, _, saved) {
+    if (saved == null || !saved.sameContents(expected)) {
+      throw const QuickMealConflict();
+    }
+    final rows = {...?extras.marks[expected.id]};
+    if (confirmed) {
+      if (!saved.transfers.any((t) => mealMark(saved, t) == mark)) {
+        throw const FormatException('請重新核對這餐的轉帳建議。');
+      }
+      rows.add(mark);
+    } else {
+      rows.remove(mark);
+    }
+    return extras.withMarks(expected.id, rows.toList());
+  }, mealId: expected.id);
+
+  @override
+  Future<void> setAvatar(String personId, AvatarChoice? choice) =>
+      changeMealExtras((extras, active, _) {
+        if (!active.contains(personId) || (choice != null && !choice.valid)) {
+          throw const FormatException('請重新選擇成員或頭像。');
+        }
+        final avatars = {...extras.avatars}..remove(personId);
+        if (choice != null) avatars[personId] = choice;
+        return MealExtras(
+          avatars: avatars,
+          presets: extras.presets,
+          marks: extras.marks,
+        );
+      });
+
+  @override
+  Future<void> saveMealPreset({
+    String? id,
+    required String name,
+    required List<String> memberIds,
+  }) {
+    final ids = memberIds.toSet().toList();
+    return changeMealExtras((extras, active, _) {
+      if (ids.length < 2 || !ids.every(active.contains)) {
+        throw const FormatException('請至少選擇兩位仍在名單中的成員。');
+      }
+      final presets = [...extras.presets];
+      final preset = MealPreset(
+        id: id ?? newId(),
+        name: _text(name, '組合名稱'),
+        memberIds: ids,
+      );
+      if (id == null) {
+        presets.add(preset);
+      } else {
+        final index = presets.indexWhere((p) => p.id == id);
+        if (index < 0) throw const FormatException('找不到這個出席組合。');
+        presets[index] = preset;
+      }
+      return MealExtras(
+        avatars: extras.avatars,
+        presets: presets,
+        marks: extras.marks,
+      );
+    });
+  }
+
+  @override
+  Future<void> deleteMealPreset(String id) => changeMealExtras(
+    (extras, _, _) => MealExtras(
+      avatars: extras.avatars,
+      presets: extras.presets.where((p) => p.id != id).toList(),
+      marks: extras.marks,
+    ),
+  );
+
   // 確認視窗開啟後，若這餐或連動的個人記帳有變動，須重新核對。
   void verifyQuickMealDeletion(QuickMeal? saved, QuickMeal expected) {
     if (saved == null) throw const FormatException('找不到這筆聚餐紀錄');

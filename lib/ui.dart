@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_theme.dart';
 import 'domain.dart';
+import 'warm_ui.dart';
 
 export 'app_theme.dart' show LedgerStyle;
 
@@ -97,7 +98,7 @@ class SectionTitle extends StatelessWidget {
       child: Text(
         text,
         style: Theme.of(context).textTheme.titleMedium
-            ?.copyWith(fontWeight: FontWeight.w700),
+            ?.copyWith(fontWeight: FontWeight.w700, fontSize: 18),
       ),
     ),
   );
@@ -148,15 +149,32 @@ class EmptyCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Card(
     child: Padding(
-      padding: LedgerStyle.inset,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       child: Column(
         children: [
           ExcludeSemantics(
-            child: Icon(
-              icon,
-              size: 30,
-              color: Theme.of(context).colorScheme.primary,
-            ),
+            child: switch (icon) {
+              Icons.restaurant_outlined => const TableArt(
+                TablePicture.hotpot,
+                width: 108,
+                height: 76,
+              ),
+              Icons.receipt_long_outlined => const TableArt(
+                TablePicture.purse,
+                width: 96,
+                height: 76,
+              ),
+              Icons.contacts_outlined ||
+              Icons.folder_open_outlined => const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AvatarPortrait(portrait: 0, size: 52),
+                  SizedBox(width: 4),
+                  AvatarPortrait(portrait: 2, size: 52),
+                ],
+              ),
+              _ => TableIcon(icon, accent: icon == Icons.error_outline),
+            },
           ),
           const SizedBox(height: 12),
           Text(

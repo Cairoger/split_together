@@ -4,8 +4,10 @@ import '../data/repository.dart';
 import '../domain.dart';
 import '../state.dart';
 import '../ui.dart';
+import '../warm_ui.dart';
 import 'expense_additions.dart';
 import 'expense_split_controls.dart';
+import 'expense_visuals.dart';
 
 const _methods = {
   SplitMethod.equal: '平分',
@@ -180,6 +182,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   }
 
   void _splitRemainder(String keepId) {
+    WarmMotion.select();
     setState(
       () => _distributePercent(
         10000 - (_percentages[keepId] ?? 0),
@@ -217,7 +220,10 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       await controller.change(
         (repo) => repo.saveExpense(widget.groupId, expense),
       );
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) {
+        WarmMotion.success();
+        Navigator.of(context).pop();
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -316,7 +322,10 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             TextFormField(
               key: const ValueKey('expense-title'),
               initialValue: _title,
-              decoration: const InputDecoration(labelText: '項目名稱'),
+              decoration: const InputDecoration(
+                labelText: '項目名稱',
+                prefixIcon: Icon(Icons.receipt_long_outlined),
+              ),
               textInputAction: TextInputAction.next,
               onChanged: (v) => setState(() => _title = v),
             ),
@@ -324,7 +333,10 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             TextFormField(
               key: const ValueKey('expense-amount'),
               initialValue: _amount,
-              style: Theme.of(context).textTheme.titleLarge,
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
               decoration: InputDecoration(
                 labelText: '消費金額',
                 prefixText: r'NT$ ',
@@ -345,12 +357,22 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
               initialValue: _payer,
               isExpanded: true,
               isDense: false,
-              decoration: const InputDecoration(labelText: '誰先付'),
+              decoration: InputDecoration(
+                labelText: '誰先付',
+                prefixIcon: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: MemberPortrait(group.member(_payer), size: 32),
+                ),
+              ),
               items: [
                 for (final m in payers)
                   DropdownMenuItem(value: m.id, child: Text(m.name)),
               ],
-              onChanged: (v) => setState(() => _payer = v!),
+              onChanged: (v) {
+                if (v == null || v == _payer) return;
+                WarmMotion.select();
+                setState(() => _payer = v);
+              },
             ),
             const SectionTitle('誰要分攤'),
             if (!editing && _method == SplitMethod.equal)
@@ -363,6 +385,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                     onPressed: participants.isEmpty
                         ? null
                         : () {
+                            WarmMotion.select();
                             FocusManager.instance.primaryFocus?.unfocus();
                             setState(_selected.clear);
                           },
@@ -372,6 +395,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                     onPressed: participants.length == members.length
                         ? null
                         : () {
+                            WarmMotion.select();
                             FocusManager.instance.primaryFocus?.unfocus();
                             setState(() {
                               _selected
@@ -407,11 +431,14 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                             mainAxisSize: MainAxisSize.min,
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              if (_selected.contains(m.id)) ...[
-                                const Icon(Icons.check, size: 18),
-                                const SizedBox(width: 6),
-                              ],
+                              MemberPortrait(m, size: 26),
+                              const SizedBox(width: 6),
                               Flexible(child: Text(m.name)),
+                              const SizedBox(width: 4),
+                              ChoiceMark(
+                                selected: _selected.contains(m.id),
+                                icon: Icons.add_circle_outline,
+                              ),
                             ],
                           ),
                         ),
@@ -419,6 +446,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                     ),
                     selected: _selected.contains(m.id),
                     onSelected: (selected) {
+                      WarmMotion.select();
                       FocusManager.instance.primaryFocus?.unfocus();
                       setState(() {
                         if (selected) {
@@ -433,92 +461,136 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Semantics(
-                      header: true,
-                      child: Text(
-                        '${_methods[_method]} · ${participants.length} 人',
-                        style: Theme.of(context).textTheme.titleMedium,
+            WarmPanel(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          '${_methods[_method]} · ${participants.length} 人',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      if (commonShare != null)
+                        LedgerAmount('每人 ${Money.format(commonShare)}'),
+                    ],
+                  ),
+                  TextButton.icon(
+                    key: const ValueKey('expense-method-toggle'),
+                    onPressed: () {
+                      WarmMotion.select();
+                      FocusManager.instance.primaryFocus?.unfocus();
+                      setState(() => _methodsExpanded = !_methodsExpanded);
+                    },
+                    icon: AnimatedRotation(
+                      turns: _methodsExpanded ? .5 : 0,
+                      duration: WarmMotion.reduced(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      child: const Icon(Icons.expand_more),
+                    ),
+                    label: Text(_methodsExpanded ? '收起選項' : '變更方式'),
+                  ),
+                ],
+              ),
+            ),
+            AnimatedSize(
+              duration: WarmMotion.reduced(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              alignment: Alignment.topLeft,
+              curve: Curves.easeOutCubic,
+              child: !_methodsExpanded
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          for (final entry in _methods.entries)
+                            ChoiceChip(
+                              key: ValueKey('expense-method-${entry.key.name}'),
+                              label: Text(entry.value),
+                              showCheckmark: false,
+                              avatar: ChoiceMark(
+                                selected: _method == entry.key,
+                                icon: switch (entry.key) {
+                                  SplitMethod.equal => Icons.balance,
+                                  SplitMethod.exact => Icons.payments_outlined,
+                                  SplitMethod.percent => Icons.percent,
+                                  SplitMethod.weight => Icons.pie_chart_outline,
+                                },
+                              ),
+                              selected: _method == entry.key,
+                              onSelected: (_) {
+                                FocusManager.instance.primaryFocus?.unfocus();
+                                if (entry.key == _method) return;
+                                WarmMotion.select();
+                                setState(() {
+                                  _method = entry.key;
+                                  _startPercentDraft();
+                                });
+                              },
+                            ),
+                        ],
                       ),
                     ),
-                    if (commonShare != null)
-                      LedgerAmount('每人 ${Money.format(commonShare)}'),
-                  ],
-                ),
-                TextButton.icon(
-                  key: const ValueKey('expense-method-toggle'),
-                  onPressed: () {
-                    FocusManager.instance.primaryFocus?.unfocus();
-                    setState(() => _methodsExpanded = !_methodsExpanded);
-                  },
-                  icon: Icon(
-                    _methodsExpanded ? Icons.expand_less : Icons.expand_more,
-                  ),
-                  label: Text(_methodsExpanded ? '收起選項' : '變更方式'),
-                ),
-              ],
             ),
-            if (_methodsExpanded)
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
+            WarmReveal(
+              token: _method,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final entry in _methods.entries)
-                    ChoiceChip(
-                      key: ValueKey('expense-method-${entry.key.name}'),
-                      label: Text(entry.value),
-                      selected: _method == entry.key,
-                      onSelected: (_) {
-                        FocusManager.instance.primaryFocus?.unfocus();
+                  if (_method == SplitMethod.equal)
+                    ExpenseAdditions(
+                      members: participants,
+                      drafts: _additions,
+                      shared: shares == null
+                          ? null
+                          : amount! -
+                                inputs.values.fold<int>(0, (sum, n) => sum + n),
+                      onChange: (id, text) => setState(() {
+                        if (text == null) {
+                          _additions.remove(id);
+                        } else {
+                          _additions[id] = text;
+                        }
+                      }),
+                    ),
+                  if (_method != SplitMethod.equal ||
+                      (shares != null && commonShare == null))
+                    ExpenseSplitControls(
+                      key: ValueKey(_method),
+                      method: _method,
+                      members: participants,
+                      amount: amount,
+                      shares: shares,
+                      values: values,
+                      exact: exact,
+                      onValueChanged: _changeValue,
+                      onResetPortions: () {
+                        WarmMotion.select();
                         setState(() {
-                          _method = entry.key;
-                          _startPercentDraft();
+                          for (final id in _selected) {
+                            _portions[id] = 1;
+                          }
                         });
                       },
+                      onExactChanged: () => setState(() {}),
+                      onSplitRemainder: _splitRemainder,
                     ),
                 ],
               ),
-            if (_method == SplitMethod.equal)
-              ExpenseAdditions(
-                members: participants,
-                drafts: _additions,
-                shared: shares == null
-                    ? null
-                    : amount! - inputs.values.fold<int>(0, (sum, n) => sum + n),
-                onChange: (id, text) => setState(() {
-                  if (text == null) {
-                    _additions.remove(id);
-                  } else {
-                    _additions[id] = text;
-                  }
-                }),
-              ),
-            if (_method != SplitMethod.equal ||
-                (shares != null && commonShare == null))
-              ExpenseSplitControls(
-                key: ValueKey(_method),
-                method: _method,
-                members: participants,
-                amount: amount,
-                shares: shares,
-                values: values,
-                exact: exact,
-                onValueChanged: _changeValue,
-                onResetPortions: () => setState(() {
-                  for (final id in _selected) {
-                    _portions[id] = 1;
-                  }
-                }),
-                onExactChanged: () => setState(() {}),
-                onSplitRemainder: _splitRemainder,
-              ),
+            ),
             if (previewError != null &&
                 (amount != null || _amount.trim().isEmpty))
               Padding(
@@ -671,33 +743,18 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
             )
           : PageBody(
               children: [
-                Card(
-                  color: Theme.of(context).colorScheme.primaryContainer,
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          expense.title,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 4),
-                        LedgerAmount(
-                          Money.format(expense.amount),
-                          prominent: true,
-                          color: Theme.of(context)
-                              .colorScheme
-                              .onPrimaryContainer,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '${shortDate(expense.spentAt.toLocal())} · ${expense.category}',
-                        ),
-                        Text('付款人　${group.member(expense.payerId).name}'),
-                      ],
+                GroupAmountPanel(
+                  title: expense.title,
+                  amount: Money.format(expense.amount),
+                  art: expense.category == '餐飲'
+                      ? TablePicture.ramen
+                      : TablePicture.coins,
+                  details: [
+                    Text(
+                      '${shortDate(expense.spentAt.toLocal())} · ${expense.category}',
                     ),
-                  ),
+                    Text('付款人　${group.member(expense.payerId).name}'),
+                  ],
                 ),
                 if (expense.note.isNotEmpty)
                   ListTile(
@@ -712,6 +769,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
                         (m) => expense.shares.containsKey(m.id),
                       ))
                         ListTile(
+                          leading: MemberPortrait(m),
                           title: Text(m.name),
                           subtitle: LedgerAmount(
                             expense.method == SplitMethod.equal &&
@@ -734,6 +792,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
                     ),
                   ),
                 if (!group.archived) ...[
+                  const SizedBox(height: 12),
                   FilledButton.icon(
                     onPressed: _busy
                         ? null
@@ -750,6 +809,9 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
                     label: const Text('編輯消費'),
                   ),
                   TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: Theme.of(context).colorScheme.error,
+                    ),
                     onPressed: _busy ? null : () => _delete(group, expense),
                     icon: const Icon(Icons.delete_outline),
                     label: const Text('刪除消費'),

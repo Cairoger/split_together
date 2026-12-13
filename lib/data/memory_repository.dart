@@ -10,6 +10,19 @@ class MemorySplitRepository extends LedgerRepository {
   final _friends = <String, NewFriend>{};
   final _archivedFriends = <String>{};
   final _quickMeals = <String, QuickMeal>{};
+  MealExtras _extras = const MealExtras.empty();
+
+  @override
+  Future<void> changeMealExtras(
+    MealExtras Function(MealExtras, Set<String>, QuickMeal?) change, {
+    String? mealId,
+  }) async {
+    _extras = change(_extras, {
+      quickMealSelfId,
+      ..._friends.keys.where((id) => !_archivedFriends.contains(id)),
+    }, _quickMeals[mealId]);
+  }
+
   BankAppChoice? _bankApp;
   List<String> _favorites = const [];
 
@@ -21,6 +34,7 @@ class MemorySplitRepository extends LedgerRepository {
     bankApp: _bankApp,
     favoriteBankIds: _favorites,
     quickMeals: _quickMeals.values,
+    mealExtras: _extras,
     friends: [
       for (final f in _friends.values)
         SavedFriend(
@@ -50,6 +64,7 @@ class MemorySplitRepository extends LedgerRepository {
     // 在同一個同步區段檢查並寫入，不讓其他操作插入這兩步之間。
     if (!_isEmpty) throw const FormatException(nonEmptyLedgerMessage);
     final data = backup.data;
+    _extras = data.mealExtras.restoredOver(_extras);
     for (final friend in data.friends) {
       _friends[friend.id] = (id: friend.id, name: friend.name, account: null);
       if (friend.isArchived) _archivedFriends.add(friend.id);
@@ -115,6 +130,7 @@ class MemorySplitRepository extends LedgerRepository {
   Future<void> deleteQuickMeal(QuickMeal expected) async {
     verifyQuickMealDeletion(_quickMeals[expected.id], expected);
     _quickMeals.remove(expected.id);
+    _extras = _extras.withMarks(expected.id, const []);
   }
 
   @override

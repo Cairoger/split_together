@@ -5,13 +5,221 @@ import '../data/repository.dart';
 import '../domain.dart';
 import '../state.dart';
 import '../ui.dart';
+import '../warm_ui.dart';
 import 'expense_screens.dart' show LedgerDateField;
 import 'friends_screen.dart' show confirmFriendName;
 import 'group_screens.dart' show editName;
+import 'meal_presets_screen.dart';
 import 'quick_meal_result_screen.dart';
 import 'quick_meal_changes.dart';
 
 part 'quick_meal_cash.dart';
+
+class _BillPanel extends StatelessWidget {
+  const _BillPanel({
+    required this.controller,
+    required this.focusNode,
+    required this.readOnly,
+    required this.error,
+    required this.date,
+    required this.onChanged,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final bool readOnly;
+  final String? error;
+  final Widget date;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final amount = controller.text.trimLeft();
+    final color = theme.colorScheme.onPrimaryContainer;
+    return WarmPanel(
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 0),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // 字級放大或金額較長時，優先保留金額、游標及錯誤訊息的空間。
+          final showArt =
+              box.maxWidth >= 310 &&
+              scaler.scale(16) <= 19 &&
+              amount.length <= 6 &&
+              error == null;
+          return Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      key: const ValueKey('meal-amount'),
+                      controller: controller,
+                      focusNode: focusNode,
+                      maxLines: null,
+                      readOnly: readOnly,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      textInputAction: TextInputAction.done,
+                      style: theme.textTheme.headlineMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: color,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: '帳單總額',
+                        floatingLabelBehavior: FloatingLabelBehavior.always,
+                        floatingLabelStyle: theme.textTheme.titleLarge
+                            ?.copyWith(
+                              color: color,
+                              fontWeight: FontWeight.w700,
+                            ),
+                        hintText: '0',
+                        filled: false,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 6),
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: UnderlineInputBorder(
+                          borderSide: BorderSide(
+                            color: theme.colorScheme.primary,
+                            width: 2,
+                          ),
+                        ),
+                        prefixText: amount.toUpperCase().startsWith(r'NT$')
+                            ? null
+                            : r'NT$',
+                        suffixIcon: showArt
+                            ? const Icon(Icons.edit_outlined, size: 22)
+                            : null,
+                        suffixIconConstraints: const BoxConstraints(
+                          minWidth: 28,
+                        ),
+                        prefixStyle: theme.textTheme.headlineSmall?.copyWith(
+                          color: color,
+                          fontWeight: FontWeight.w800,
+                        ),
+                        errorText: error,
+                        errorMaxLines: 4,
+                      ),
+                      onChanged: onChanged,
+                    ),
+                    OutlinedButtonTheme(
+                      data: OutlinedButtonThemeData(
+                        style: theme.outlinedButtonTheme.style?.copyWith(
+                          padding: const WidgetStatePropertyAll(
+                            EdgeInsets.zero,
+                          ),
+                          side: const WidgetStatePropertyAll(BorderSide.none),
+                          iconSize: const WidgetStatePropertyAll(17),
+                          textStyle: const WidgetStatePropertyAll(
+                            TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ),
+                      child: date,
+                    ),
+                  ],
+                ),
+              ),
+              if (showArt)
+                TableArt(
+                  TablePicture.hotpot,
+                  width: (box.maxWidth - scaler.scale(175)).clamp(80.0, 158.0),
+                  height: 96,
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _AttendeeLabel extends StatelessWidget {
+  const _AttendeeLabel({
+    required this.id,
+    required this.name,
+    required this.selected,
+  });
+
+  final String id, name;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    // FilterChip 本身的預設單行限制不應截斷姓名。
+    final label = DefaultTextStyle(
+      style: theme.textTheme.titleMedium!.copyWith(fontWeight: FontWeight.w700),
+      child: Text(
+        name,
+        textAlign: TextAlign.center,
+        semanticsLabel: selected ? '移除出席者$name' : '加入出席者$name',
+      ),
+    );
+    if (!selected) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _MealAvatar(id, name, size: 32),
+            const SizedBox(width: 8),
+            Flexible(child: label),
+          ],
+        ),
+      );
+    }
+
+    final diameter = ((MediaQuery.sizeOf(context).width - 62) / 4).clamp(
+      54.0,
+      76.0,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Stack(
+            alignment: Alignment.bottomRight,
+            children: [
+              _MealAvatar(id, name, size: diameter),
+              TweenAnimationBuilder<double>(
+                duration: WarmMotion.reduced(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                curve: Curves.easeOutBack,
+                tween: Tween(begin: 0.4, end: 1),
+                builder: (context, value, child) =>
+                    Transform.scale(scale: value, child: child),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.surface,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.check_circle_rounded,
+                    size: 24,
+                    color: colors.primary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          label,
+        ],
+      ),
+    );
+  }
+}
 
 class QuickMealScreen extends StatefulWidget {
   const QuickMealScreen({super.key, this.originalMeal});
@@ -51,7 +259,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
   bool _conflict = false;
   QuickMeal? _committed;
   bool _usedLastAttendees = false;
-  String? _lastAttendeesNotice;
+  String? _attendanceNotice;
   bool _payerWasRemoved = false;
   Set<String>? _pendingPayers;
   final _billSection = GlobalKey();
@@ -128,16 +336,29 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     return choices;
   }
 
-  void _addLastAttendees(List<String> ids, int skipped) {
-    if (_saving || _usedLastAttendees) return;
+  Future<void> _choosePreset() async {
+    FocusScope.of(context).unfocus();
+    final preset = await openPage<MealPreset>(
+      context,
+      MealPresetsScreen(attendees: _attendees.toList()),
+    );
+    if (!mounted || preset == null) return;
+    final people = AppScope.of(context).data.quickMealPeople;
+    final ids = preset.memberIds.where(people.containsKey).toList();
+    _addAttendees(ids, preset.memberIds.length - ids.length);
+  }
+
+  void _addAttendees(List<String> ids, int skipped, {bool fromLast = false}) {
+    if (_saving || (fromLast && _usedLastAttendees)) return;
+    WarmMotion.select();
     _billFocus.unfocus();
     setState(() {
       final before = _attendees.length;
       _attendees.addAll(ids);
       final added = _attendees.length - before;
       final note = skipped == 0 ? '' : '略過 $skipped 位，可手動補上。';
-      _usedLastAttendees = true;
-      _lastAttendeesNotice = '已新增 $added 位出席者。$note';
+      if (fromLast) _usedLastAttendees = true;
+      _attendanceNotice = '已新增 $added 位出席者。$note';
       _saveError = null;
     });
   }
@@ -159,9 +380,10 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
         if (!mounted || !accepted) return;
       }
     }
+    WarmMotion.select();
     _billFocus.unfocus();
     setState(() {
-      _lastAttendeesNotice = null;
+      _attendanceNotice = null;
       if (selected) {
         _attendees.add(id);
       } else {
@@ -189,6 +411,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
   }
 
   void _selectPayer(String id, bool selected) {
+    WarmMotion.select();
     _billFocus.unfocus();
     _editCash(() {
       _cash.selectPayer(id, selected);
@@ -204,20 +427,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (firstPayer)
-            const Text('選一位就會帶入全額，也可以再新增付款人。')
-          else
-            TextButton.icon(
-              key: const ValueKey('meal-add-payer'),
-              onPressed: _saving || candidates.isEmpty
-                  ? null
-                  : () => setState(
-                      () =>
-                          _pendingPayers = pending == null ? <String>{} : null,
-                    ),
-              icon: Icon(pending != null ? Icons.close : Icons.add),
-              label: Text(pending != null ? '取消新增' : '新增付款人'),
-            ),
+          if (firstPayer) const Text('選一位就會帶入全額，也可以再新增付款人。'),
           if (pending != null) const Text('可勾選多位，確認後才加入付款人。'),
           if (firstPayer || pending != null)
             for (final person in candidates.entries)
@@ -225,7 +435,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                 key: ValueKey('meal-payer-${person.key}'),
                 controlAffinity: ListTileControlAffinity.leading,
                 contentPadding: EdgeInsets.zero,
-                title: _CashName(person.value),
+                title: _CashName(person.key, person.value),
                 value: pending?.contains(person.key) ?? false,
                 onChanged: _saving
                     ? null
@@ -233,6 +443,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                         if (pending == null) {
                           _selectPayer(person.key, true);
                         } else {
+                          WarmMotion.select();
                           setState(() {
                             if (yes!) {
                               pending.add(person.key);
@@ -249,6 +460,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
               onPressed: pending.isEmpty || _saving
                   ? null
                   : () => _editCash(() {
+                      WarmMotion.select();
                       for (final id in pending.where(candidates.containsKey)) {
                         _cash.selectPayer(id, true);
                       }
@@ -276,13 +488,14 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
           for (final person in candidates.entries)
             ListTile(
               key: ValueKey('meal-replacement-${person.key}'),
-              title: _CashName(person.value),
+              title: _CashName(person.key, person.value),
               onTap: () => Navigator.pop(sheet, person.key),
             ),
         ],
       ),
     );
     if (!mounted || replacement == null) return;
+    WarmMotion.select();
     _editCash(() {
       final draft = _cash.payers.remove(id)!;
       _cash.payers[replacement] = draft;
@@ -311,48 +524,23 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       Iterable<MapEntry<String, String>> entries, {
       required bool selected,
     }) => Wrap(
-      spacing: 8,
-      runSpacing: 4,
+      spacing: 6,
+      runSpacing: 6,
       children: [
         for (final person in entries)
           FilterChip(
             key: ValueKey('meal-attendee-${person.key}'),
             showCheckmark: false,
+            color: selected
+                ? const WidgetStatePropertyAll(Colors.transparent)
+                : null,
+            side: selected ? BorderSide.none : null,
             padding: EdgeInsets.zero,
             labelPadding: EdgeInsets.zero,
-            // FilterChip 預設只顯示一行。把留白與圖示放進標籤，
-            // 讓量測高度時就能依實際可用寬度換行。
-            label: Builder(
-              builder: (context) => DefaultTextStyle(
-                style: DefaultTextStyle.of(context).style,
-                child: Container(
-                  constraints: const BoxConstraints(minWidth: 48),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 7,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      _MealAvatar(person.value),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          person.value,
-                          semanticsLabel: selected
-                              ? '移除出席者${person.value}'
-                              : '加入出席者${person.value}',
-                        ),
-                      ),
-                      if (selected) ...[
-                        const SizedBox(width: 6),
-                        const Icon(Icons.close, size: 18),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
+            label: _AttendeeLabel(
+              id: person.key,
+              name: person.value,
+              selected: selected,
             ),
             materialTapTargetSize: MaterialTapTargetSize.padded,
             selected: selected,
@@ -367,11 +555,37 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Semantics(
-            liveRegion: true,
-            child: Text('已選 ${attending.length} 人', style: style),
-          ),
           if (attending.isNotEmpty) names(attending.entries, selected: true),
+          if (attending.isNotEmpty && !attending.containsKey(quickMealSelfId))
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: WarmPanel(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    Semantics(
+                      liveRegion: true,
+                      child: const Text('你未出席，仍可幫朋友分帳。'),
+                    ),
+                    TextButton(
+                      onPressed: _saving
+                          ? null
+                          : () => _selectAttendee(
+                              quickMealSelfId,
+                              true,
+                              attending,
+                            ),
+                      child: const Text('把我也加進去'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (regular.isNotEmpty || _searchingFriends) ...[
             const SizedBox(height: 12),
             Wrap(
@@ -452,13 +666,19 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
           .where((name) => name.isNotEmpty)
           .toList();
       if (names.isEmpty) throw const FormatException('請輸入參與者的名字。');
+      final oldMarks =
+          AppScope.of(context).data.mealExtras.marks[_draftId] ?? const [];
+      final reserved = {
+        for (final m in oldMarks) ...[m.fromId, m.toId],
+      };
       setState(() {
-        _lastAttendeesNotice = null;
+        _attendanceNotice = null;
         for (final name in names) {
           String id;
           do {
             id = quickMealGuestId(_draftId, _nextGuestNumber++);
-          } while (widget.originalMeal?.people.containsKey(id) ?? false);
+          } while (reserved.contains(id) ||
+              (widget.originalMeal?.people.containsKey(id) ?? false));
           _guests[id] = name;
           _attendees.add(id);
         }
@@ -615,6 +835,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
     }
     if (!mounted) return;
     _committed = meal;
+    WarmMotion.success();
     await _readSaved(controller);
   }
 
@@ -633,7 +854,9 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       Navigator.pop(context, meal);
     } else {
       Navigator.of(context).pushReplacement<void, void>(
-        MaterialPageRoute(builder: (_) => QuickMealResultScreen(meal: meal)),
+        MaterialPageRoute(
+          builder: (_) => QuickMealResultScreen(meal: meal, justSaved: true),
+        ),
       );
     }
   }
@@ -819,6 +1042,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
       return null;
     }
 
+    final pending = _pendingPayers;
     final issue = firstIssue();
     final original = widget.originalMeal;
     QuickMeal? preview;
@@ -901,16 +1125,33 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
               : preview == null || issue != null
               ? null
               : () => _save(preview!),
-          child: Text(
-            _conflict
-                ? '查看最新版'
-                : _saving
-                ? '儲存中…'
-                : _saveError != null
-                ? '再試一次'
-                : original == null
-                ? '儲存並看分帳結果'
-                : '預覽更新結果',
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const SizedBox(width: 28),
+              Expanded(
+                child: Text(
+                  _conflict
+                      ? '查看最新版'
+                      : _saving
+                      ? '儲存中…'
+                      : _saveError != null
+                      ? '再試一次'
+                      : original == null
+                      ? '儲存並看分帳結果'
+                      : '預覽更新結果',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              const SizedBox(width: 4),
+              if (_saving)
+                const SizedBox.square(
+                  dimension: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                const Icon(Icons.arrow_forward_rounded),
+            ],
           ),
         ),
       ],
@@ -925,14 +1166,17 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
           title: Text(original == null ? '快速聚餐' : '編輯這餐'),
           actions: [
             if (original == null)
-              TextButton(
+              TextButton.icon(
+                icon: MediaQuery.textScalerOf(context).scale(16) <= 21
+                    ? const Icon(Icons.history_rounded)
+                    : null,
                 onPressed: _saving
                     ? null
                     : () => openPage<void>(
                         context,
                         const QuickMealHistoryScreen(),
                       ),
-                child: const Text('聚餐紀錄'),
+                label: const Text('聚餐紀錄'),
               ),
           ],
         ),
@@ -969,38 +1213,12 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                   child: formBody(
                     children: [
                       SizedBox(key: _billSection),
-                      TextField(
-                        key: const ValueKey('meal-amount'),
+                      _BillPanel(
                         controller: _amount,
                         focusNode: _billFocus,
-                        maxLines: null,
                         readOnly: _saving,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        textInputAction: TextInputAction.done,
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                        decoration: InputDecoration(
-                          labelText: '帳單總額',
-                          floatingLabelBehavior: FloatingLabelBehavior.always,
-                          hintText: '0',
-                          prefixText:
-                              _amount.text.trimLeft().toUpperCase().startsWith(
-                                r'NT$',
-                              )
-                              ? null
-                              : r'NT$ ',
-                          errorText: amountError,
-                          errorMaxLines: 3,
-                        ),
-                        onChanged: (_) => _editCash(() => _editedAmount = true),
-                      ),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: LedgerDateField(
+                        error: amountError,
+                        date: LedgerDateField(
                           key: const ValueKey('meal-day'),
                           label: '用餐日期',
                           date: _mealDay,
@@ -1010,6 +1228,7 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                                   () => _mealDay = DateUtils.dateOnly(date),
                                 ),
                         ),
+                        onChanged: (_) => _editCash(() => _editedAmount = true),
                       ),
                       if (original != null) ...[
                         const SizedBox(height: 8),
@@ -1033,27 +1252,43 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                           spacing: 8,
                           children: [
                             const SectionTitle('這餐有哪些人？'),
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                '已選 ${attending.length} 人',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
                             if (original == null &&
                                 !_usedLastAttendees &&
                                 reusableIds.isNotEmpty)
                               TextButton(
                                 onPressed: _saving
                                     ? null
-                                    : () => _addLastAttendees(
+                                    : () => _addAttendees(
                                         reusableIds,
                                         lastIds.length - reusableIds.length,
+                                        fromLast: true,
                                       ),
                                 child: const Text('帶入上次出席者'),
+                              ),
+                            if (original == null)
+                              TextButton.icon(
+                                onPressed: _saving ? null : _choosePreset,
+                                icon: const Icon(Icons.groups_outlined),
+                                label: const Text('常用組合'),
                               ),
                           ],
                         ),
                       ),
-                      if (_lastAttendeesNotice != null)
+                      if (_attendanceNotice != null)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: Semantics(
                             liveRegion: true,
-                            child: Text(_lastAttendeesNotice!),
+                            child: Text(_attendanceNotice!),
                           ),
                         ),
                       _attendance(people, attending, savedPeople),
@@ -1073,67 +1308,94 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                           ),
                         ],
                       ),
-                      Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 8,
-                        children: [
-                          SectionTitle('誰先付？', key: _payerSection),
-                          TextButton.icon(
-                            onPressed: _saving ? null : _showCashExample,
-                            icon: const Icon(Icons.help_outline),
-                            label: const Text('多人付與找零怎麼填？'),
-                          ),
-                        ],
+                      TextFieldTapRegion(
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 6,
+                          children: [
+                            SectionTitle('誰先付？', key: _payerSection),
+                            if (_cash.payers.isNotEmpty &&
+                                MediaQuery.textScalerOf(context).scale(16) <=
+                                    20)
+                              IconButton(
+                                tooltip: '多人付與找零怎麼填？',
+                                icon: const Icon(Icons.help_outline),
+                                onPressed: _saving ? null : _showCashExample,
+                              )
+                            else
+                              TextButton.icon(
+                                onPressed: _saving ? null : _showCashExample,
+                                icon: const Icon(Icons.help_outline),
+                                label: const Text('多人付與找零怎麼填？'),
+                              ),
+                            if (_cash.payers.isNotEmpty)
+                              TextButton.icon(
+                                key: const ValueKey('meal-add-payer'),
+                                onPressed: _saving || candidates.isEmpty
+                                    ? null
+                                    : () => setState(
+                                        () => _pendingPayers = pending == null
+                                            ? <String>{}
+                                            : null,
+                                      ),
+                                icon: Icon(
+                                  pending != null ? Icons.close : Icons.add,
+                                ),
+                                label: Text(pending != null ? '取消新增' : '新增付款人'),
+                              ),
+                          ],
+                        ),
                       ),
                       if (attending.isEmpty)
                         const Text('先勾選出席的人，再選付款人。')
                       else ...[
-                        // 合計與付款欄一起建立，鍵盤收起時即使合計原本在畫面外也能捲到。
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _CashPeople(
-                              key: const ValueKey('meal-payers'),
-                              onPaymentsDone: _showPaymentSummary,
-                              rowKeys: _payerRows,
-                              people: attending,
-                              drafts: _cash.payers,
-                              errors: paid.errors,
-                              isChange: false,
-                              bill: total,
-                              saving: _saving,
-                              onSelected: _selectPayer,
-                              onReplace: candidates.isEmpty
-                                  ? null
-                                  : (id) => _replacePayer(id, candidates),
-                              onAmount: (id, value) =>
-                                  _editCash(() => _cash.payers[id] = value),
-                            ),
-                            SizedBox(key: _payerSelection),
-                            _payerChoices(candidates),
-                            if (total != null && _cash.payers.length > 1)
-                              Card(
-                                key: _paymentSummary,
-                                child: Padding(
-                                  padding: const EdgeInsets.all(12),
-                                  child: Column(
+                        // 保留所有金額欄與定位點，讓鍵盤收起時能直接捲到合計。
+                        Card(
+                          margin: EdgeInsets.zero,
+                          clipBehavior: Clip.antiAlias,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _CashPeople(
+                                key: const ValueKey('meal-payers'),
+                                onPaymentsDone: _showPaymentSummary,
+                                rowKeys: _payerRows,
+                                people: attending,
+                                drafts: _cash.payers,
+                                errors: paid.errors,
+                                isChange: false,
+                                bill: total,
+                                saving: _saving,
+                                onSelected: _selectPayer,
+                                onReplace: candidates.isEmpty
+                                    ? null
+                                    : (id) => _replacePayer(id, candidates),
+                                onAmount: (id, value) =>
+                                    _editCash(() => _cash.payers[id] = value),
+                              ),
+                              if (total != null && _cash.payers.length > 1)
+                                Container(
+                                  key: _paymentSummary,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  color: theme.colorScheme.primaryContainer,
+                                  child: Wrap(
+                                    spacing: 8,
+                                    runSpacing: 4,
+                                    alignment: WrapAlignment.spaceBetween,
                                     crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                                        WrapCrossAlignment.center,
                                     children: [
-                                      Wrap(
-                                        spacing: 20,
-                                        runSpacing: 4,
-                                        children: [
-                                          LedgerAmount.detail(
-                                            '帳單總額 ${Money.format(total)}',
-                                          ),
-                                          if (difference != null)
-                                            LedgerAmount(
-                                              '交給店家合計 ${Money.format(paid.sum)}',
-                                            ),
-                                        ],
+                                      LedgerAmount.detail(
+                                        '帳單總額 ${Money.format(total)}',
                                       ),
+                                      if (difference != null)
+                                        LedgerAmount(
+                                          '交給店家合計 ${Money.format(paid.sum)}',
+                                        ),
                                       if (difference != null && difference < 0)
                                         Text(
                                           '還差 ${Money.format(-difference)}',
@@ -1143,23 +1405,19 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                                         )
                                       else if (difference == 0)
                                         const Text('金額剛好，無須找零'),
-                                      _CashReveal(
-                                        key: const ValueKey('meal-change-due'),
-                                        child: showChange
-                                            ? LedgerAmount(
-                                                '找零 ${Money.format(changeDue)}',
-                                                color:
-                                                    theme.colorScheme.primary,
-                                              )
-                                            : null,
-                                      ),
                                       if (paid.errors.isNotEmpty)
                                         const Text('尚有付款金額未填妥。'),
                                     ],
                                   ),
                                 ),
-                              ),
-                          ],
+                              SizedBox(key: _payerSelection),
+                              if (pending != null || _cash.payers.isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: _payerChoices(candidates),
+                                ),
+                            ],
+                          ),
                         ),
                         SizedBox(key: _changeSection),
                         _CashReveal(
@@ -1169,7 +1427,22 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    const SectionTitle('誰拿了找零？'),
+                                    Wrap(
+                                      alignment: WrapAlignment.spaceBetween,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      spacing: 6,
+                                      children: [
+                                        const SectionTitle('誰拿了找零？'),
+                                        _ChangeBadge(
+                                          key: const ValueKey(
+                                            'meal-change-due',
+                                          ),
+                                          due: changeDue,
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
                                     _CashPeople(
                                       people: attending,
                                       rowKeys: _changeRows,
@@ -1179,29 +1452,49 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
                                       saving: _saving,
                                       onSelected: (id, yes) => _editCash(() {
                                         _billFocus.unfocus();
+                                        WarmMotion.select();
                                         _cash.selectReceiver(id, yes);
                                       }),
                                       onAmount: (id, value) => _editCash(
                                         () => _cash.receivers[id] = value,
                                       ),
                                     ),
-                                    for (final entry in change.amounts.entries)
-                                      LedgerAmount.detail(
-                                        '${attending[entry.key]}拿到 ${Money.format(entry.value)}',
-                                      ),
-                                    Semantics(
-                                      liveRegion: true,
-                                      child: Text(
-                                        _cash.receivers.isEmpty
-                                            ? '請勾選拿到找零的人，應分配 ${Money.format(changeDue)}。'
-                                            : change.errors.isNotEmpty
-                                            ? '尚有找零金額未填妥。'
-                                            : unassigned < 0
-                                            ? '找零多分了 ${Money.format(-unassigned)}。'
-                                            : unassigned > 0
-                                            ? '還有 ${Money.format(unassigned)} 找零要分配。'
-                                            : '已分配找零 ${Money.format(changeDue)}。',
-                                      ),
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      spacing: 14,
+                                      runSpacing: 4,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        for (final entry
+                                            in change.amounts.entries)
+                                          LedgerAmount.detail(
+                                            '${attending[entry.key]}拿到 ${Money.format(entry.value)}',
+                                          ),
+                                        Semantics(
+                                          liveRegion: true,
+                                          child: Text(
+                                            _cash.receivers.isEmpty
+                                                ? '請勾選拿到找零的人，應分配 ${Money.format(changeDue)}。'
+                                                : change.errors.isNotEmpty
+                                                ? '尚有找零金額未填妥。'
+                                                : unassigned < 0
+                                                ? '找零多分了 ${Money.format(-unassigned)}。'
+                                                : unassigned > 0
+                                                ? '還有 ${Money.format(unassigned)} 找零要分配。'
+                                                : '已分配找零 ${Money.format(changeDue)}。',
+                                            style: TextStyle(
+                                              color:
+                                                  change.errors.isEmpty &&
+                                                      unassigned == 0
+                                                  ? theme
+                                                        .colorScheme
+                                                        .onSurfaceVariant
+                                                  : theme.colorScheme.error,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 )
@@ -1277,6 +1570,37 @@ class _QuickMealScreenState extends State<QuickMealScreen> {
           },
         ),
       ),
+    );
+  }
+}
+
+class _ChangeBadge extends StatelessWidget {
+  const _ChangeBadge({super.key, required this.due});
+
+  final int due;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const TableArt(TablePicture.coins, width: 42, height: 36),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            decoration: BoxDecoration(
+              color: colors.tertiaryContainer,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: LedgerAmount(
+              '找零 ${Money.format(due)}',
+              color: colors.onTertiaryContainer,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

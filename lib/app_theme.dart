@@ -1,10 +1,24 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'warm_ui.dart';
+
+Widget _press(BuildContext context, Set<WidgetState> states, Widget? child) {
+  final down = states.contains(WidgetState.pressed);
+  return AnimatedScale(
+    scale: down && !WarmMotion.reduced(context) ? .96 : 1,
+    duration: WarmMotion.reduced(context)
+        ? Duration.zero
+        : Duration(milliseconds: down ? 85 : 140),
+    curve: down ? Curves.easeOut : Curves.easeOutBack,
+    child: child,
+  );
+}
+
 abstract final class LedgerStyle {
   static const brand = Color(0xFF145A42);
-  static const radius = BorderRadius.all(Radius.circular(16));
-  static const fieldRadius = BorderRadius.all(Radius.circular(12));
+  static const radius = BorderRadius.all(Radius.circular(20));
+  static const fieldRadius = BorderRadius.all(Radius.circular(14));
   static const pagePadding = EdgeInsets.fromLTRB(16, 8, 16, 28);
   static const inset = EdgeInsets.all(16);
   static const touchTarget = Size(48, 48);
@@ -15,7 +29,7 @@ final darkTheme = _buildTheme(Brightness.dark);
 
 ThemeData _buildTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
-  final background = dark ? const Color(0xFF101A17) : const Color(0xFFF6F8F7);
+  final background = dark ? const Color(0xFF101A17) : const Color(0xFFFAF9F3);
   final primary = dark ? const Color(0xFF71DFB9) : LedgerStyle.brand;
   final colors = ColorScheme.fromSeed(
     seedColor: LedgerStyle.brand,
@@ -23,12 +37,16 @@ ThemeData _buildTheme(Brightness brightness) {
     primary: primary,
     onPrimary: dark ? const Color(0xFF10392C) : Colors.white,
     surface: dark ? const Color(0xFF192823) : Colors.white,
-    onSurface: dark ? const Color(0xFFE6F2EC) : const Color(0xFF183C31),
-    onSurfaceVariant: dark ? const Color(0xFFB4C9BE) : const Color(0xFF52675F),
+    onSurface: dark ? const Color(0xFFE6F2EC) : const Color(0xFF113D31),
+    onSurfaceVariant: dark ? const Color(0xFFB4C9BE) : const Color(0xFF49645A),
+    tertiaryContainer: dark ? const Color(0xFF5B3F1D) : const Color(0xFFFFE3BB),
+    onTertiaryContainer: dark
+        ? const Color(0xFFFFE6C5)
+        : const Color(0xFF673C0B),
     error: dark ? const Color(0xFFFFAAA2) : const Color(0xFFA13632),
     onError: dark ? const Color(0xFF5A1917) : Colors.white,
-    outlineVariant: dark ? const Color(0xFF364A41) : const Color(0xFFDDE7E1),
-    primaryContainer: dark ? const Color(0xFF244B3D) : const Color(0xFFE2F1E9),
+    outlineVariant: dark ? const Color(0xFF364A41) : const Color(0xFFD6E4DA),
+    primaryContainer: dark ? const Color(0xFF244B3D) : const Color(0xFFDFF4E9),
     onPrimaryContainer: dark ? const Color(0xFFABEFD1) : LedgerStyle.brand,
   );
   final componentShape = RoundedRectangleBorder(
@@ -49,6 +67,25 @@ ThemeData _buildTheme(Brightness brightness) {
   );
   return ThemeData(
     useMaterial3: true,
+    textTheme: const TextTheme(
+      titleLarge: TextStyle(fontWeight: FontWeight.w700),
+      titleMedium: TextStyle(fontWeight: FontWeight.w600),
+      titleSmall: TextStyle(fontWeight: FontWeight.w600),
+      labelLarge: TextStyle(fontWeight: FontWeight.w600),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      shape: componentShape,
+      backgroundColor: colors.inverseSurface,
+    ),
+    expansionTileTheme: ExpansionTileThemeData(
+      collapsedIconColor: colors.onSurfaceVariant,
+      iconColor: colors.primary,
+      shape: const RoundedRectangleBorder(borderRadius: LedgerStyle.radius),
+      collapsedShape: const RoundedRectangleBorder(
+        borderRadius: LedgerStyle.radius,
+      ),
+    ),
     colorScheme: colors,
     visualDensity: VisualDensity.standard,
     materialTapTargetSize: MaterialTapTargetSize.padded,
@@ -56,23 +93,24 @@ ThemeData _buildTheme(Brightness brightness) {
       style: FilledButton.styleFrom(
         minimumSize: LedgerStyle.touchTarget,
         shape: componentShape,
-        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-      ).copyWith(side: focusSide),
+        textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+      ).copyWith(side: focusSide, foregroundBuilder: _press),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         minimumSize: LedgerStyle.touchTarget,
         shape: componentShape,
-      ).copyWith(side: focusSide),
+      ).copyWith(side: focusSide, foregroundBuilder: _press),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         minimumSize: LedgerStyle.touchTarget,
         shape: componentShape,
-      ).copyWith(side: focusSide),
+      ).copyWith(side: focusSide, foregroundBuilder: _press),
     ),
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(minimumSize: LedgerStyle.touchTarget),
+      style: IconButton.styleFrom(minimumSize: LedgerStyle.touchTarget)
+          .copyWith(foregroundBuilder: _press),
     ),
     listTileTheme: ListTileThemeData(
       minTileHeight: 52,
@@ -110,6 +148,11 @@ ThemeData _buildTheme(Brightness brightness) {
       backgroundColor: background,
       foregroundColor: colors.onSurface,
       centerTitle: false,
+      titleTextStyle: TextStyle(
+        fontSize: 22,
+        fontWeight: FontWeight.w700,
+        color: colors.onSurface,
+      ),
       scrolledUnderElevation: 0,
       systemOverlayStyle:
           (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
@@ -130,6 +173,18 @@ ThemeData _buildTheme(Brightness brightness) {
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: colors.surface,
       indicatorColor: colors.primaryContainer,
+      elevation: 0,
+      labelTextStyle: WidgetStateProperty.resolveWith(
+        (states) => TextStyle(
+          color: states.contains(WidgetState.selected)
+              ? colors.primary
+              : colors.onSurfaceVariant,
+          fontWeight: states.contains(WidgetState.selected)
+              ? FontWeight.w700
+              : FontWeight.w500,
+          fontSize: 13,
+        ),
+      ),
     ),
     inputDecorationTheme: InputDecorationThemeData(
       border: fieldBorder,

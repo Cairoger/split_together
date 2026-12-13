@@ -183,66 +183,67 @@ class _CashDraft {
   }
 }
 
-// 頭像只輔助辨認。姓名和操作由旁邊的文字完整顯示、報讀。
+// 長姓名留縮寫幫助核對，頭像及姓名都不參與身分判斷。
 class _MealAvatar extends StatelessWidget {
-  const _MealAvatar(this.name);
-  final String name;
+  const _MealAvatar(this.id, this.name, {this.size = 38});
+  final String id, name;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final portrait = TableAvatar(id: id, size: size);
     final letters = name.trim().characters;
-    final skipNicknamePrefix =
-        letters.length > 1 && (letters.first == '小' || letters.first == '阿');
-    final initial = letters.isEmpty
-        ? '？'
-        : skipNicknamePrefix
+    if (letters.length <= 4) return portrait;
+    final colors = Theme.of(context).colorScheme;
+    final initial = letters.first == '小' || letters.first == '阿'
         ? letters.elementAt(1)
         : letters.first;
     return ExcludeSemantics(
-      child: Container(
-        width: 28,
-        height: 28,
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: theme.colorScheme.secondaryContainer,
-        ),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            initial,
-            style: theme.textTheme.labelLarge?.copyWith(
-              color: theme.colorScheme.onSecondaryContainer,
-              fontWeight: FontWeight.w700,
+      child: Stack(
+        alignment: Alignment.topLeft,
+        children: [
+          portrait,
+          CircleAvatar(
+            radius: 10,
+            backgroundColor: colors.primaryContainer,
+            foregroundColor: colors.onPrimaryContainer,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                initial,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }
 }
 
 class _CashName extends StatelessWidget {
-  const _CashName(this.name, {this.role});
-  final String name;
+  const _CashName(this.id, this.name, {this.role});
+  final String id, name;
   final String? role;
   @override
   Widget build(BuildContext context) => Row(
     children: [
-      _MealAvatar(name),
+      _MealAvatar(id, name),
       const SizedBox(width: 8),
       Expanded(
-        child: Wrap(
-          spacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(name),
+            Text(
+              name,
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.bold),
+            ),
             if (role != null)
               Text(
                 role!,
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  color: Theme.of(context).colorScheme.onPrimaryContainer,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
           ],
@@ -285,7 +286,8 @@ class _CashPeople extends StatelessWidget {
     return Padding(
       // 外框的浮動標籤會繪製於欄位上緣之外；也要保留放大後的空間給展收裁切區。
       padding: EdgeInsetsDirectional.only(
-        start: 16,
+        start: 4,
+        end: 8,
         top: MediaQuery.textScalerOf(context).scale(12),
         bottom: 8,
       ),
@@ -314,6 +316,10 @@ class _CashPeople extends StatelessWidget {
           ),
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: InputDecoration(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 10,
+              vertical: 14,
+            ),
             label: Text(
               isChange ? '拿到的找零' : '交給店家多少',
               semanticsLabel: isChange ? '$name拿到的找零' : '$name交給店家多少',
@@ -334,14 +340,17 @@ class _CashPeople extends StatelessWidget {
   Widget _person(BuildContext context, String id, String name) {
     final selected = drafts.containsKey(id);
     final singlePayer = !isChange && drafts.length == 1;
+    final colors = Theme.of(context).colorScheme;
     final tile = CheckboxListTile(
       key: ValueKey('meal-${isChange ? 'change' : 'payer'}-$id'),
       controlAffinity: ListTileControlAffinity.leading,
       contentPadding: EdgeInsets.zero,
       minTileHeight: 48,
       selected: selected,
-      selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
+      selectedTileColor: Colors.transparent,
+      checkboxShape: const CircleBorder(),
       title: _CashName(
+        id,
         name,
         role: selected && !singlePayer ? (isChange ? '拿找零' : '先付') : null,
       ),
@@ -352,34 +361,114 @@ class _CashPeople extends StatelessWidget {
       onChanged: saving ? null : (yes) => onSelected(id, yes!),
     );
     if (onReplace == null) return tile;
-    final replace = TextButton(
+    final replace = IconButton(
       key: ValueKey('meal-replace-payer-$id'),
+      tooltip: '更換付款人$name',
       onPressed: saving ? null : () => onReplace!(id),
-      child: Semantics(
-        label: '更換付款人$name',
-        excludeSemantics: true,
-        child: const Text('更換'),
-      ),
+      icon: Icon(Icons.expand_more_rounded, color: colors.primary),
     );
-    return LayoutBuilder(
-      builder: (context, box) {
-        if (box.maxWidth < 340 ||
-            MediaQuery.textScalerOf(context).scale(16) > 22) {
-          return Column(
+    return Row(
+      children: [
+        Expanded(child: tile),
+        replace,
+      ],
+    );
+  }
+
+  Widget _changeChoices(BuildContext context, double width) {
+    final colors = Theme.of(context).colorScheme;
+    final scale = MediaQuery.textScalerOf(context).scale(16);
+    final compact =
+        scale <= 18 &&
+        people.values.every((name) => name.characters.length <= 2);
+    final columns = compact
+        ? ((width + 6) / (48 + scale * 2 + 6)).floor().clamp(1, people.length)
+        : 1;
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final person in people.entries)
+          SizedBox(
+            width: (width - 6 * (columns - 1)) / columns,
+            child: Material(
+              clipBehavior: Clip.antiAlias,
+              animationDuration: WarmMotion.reduced(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 160),
+              color: drafts.containsKey(person.key)
+                  ? colors.primaryContainer
+                  : colors.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: drafts.containsKey(person.key)
+                      ? colors.primary
+                      : colors.outlineVariant,
+                ),
+              ),
+              child: compact
+                  ? CheckboxListTile(
+                      key: ValueKey('meal-change-${person.key}'),
+                      value: drafts.containsKey(person.key),
+                      controlAffinity: ListTileControlAffinity.leading,
+                      contentPadding: EdgeInsets.zero,
+                      minTileHeight: 48,
+                      title: Text(
+                        person.value,
+                        style: Theme.of(context).textTheme.titleSmall,
+                        semanticsLabel: '${person.value}拿找零',
+                      ),
+                      onChanged: saving
+                          ? null
+                          : (yes) => onSelected(person.key, yes!),
+                    )
+                  : _person(context, person.key, person.value),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _payerRow(BuildContext context, double width, String id, String name) {
+    final selected = drafts.containsKey(id);
+    // 維持固定的展收節點和金額欄，調整選項或切換版面時保留游標及焦點。
+    final inline =
+        drafts.length > 1 &&
+        width >= 336 &&
+        name.characters.length <= 3 &&
+        MediaQuery.textScalerOf(context).scale(16) <= 18;
+    return Flex(
+      key: ValueKey(id),
+      direction: inline ? Axis.horizontal : Axis.vertical,
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: inline
+          ? CrossAxisAlignment.center
+          : CrossAxisAlignment.stretch,
+      children: [
+        Flexible(
+          flex: inline ? 55 : 0,
+          fit: FlexFit.tight,
+          child: selected
+              ? _person(context, id, name)
+              : const SizedBox.shrink(),
+        ),
+        Flexible(
+          flex: inline ? 45 : 0,
+          fit: FlexFit.tight,
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              tile,
-              Align(alignment: Alignment.centerRight, child: replace),
+              SizedBox(key: rowKeys?[id]),
+              _CashReveal(
+                key: ValueKey('meal-payment-field-$id'),
+                expand: true,
+                child: _amountField(context, id, name),
+              ),
             ],
-          );
-        }
-        return Row(
-          children: [
-            Expanded(child: tile),
-            replace,
-          ],
-        );
-      },
+          ),
+        ),
+      ],
     );
   }
 
@@ -390,29 +479,32 @@ class _CashPeople extends StatelessWidget {
       child: TextFieldTapRegion(
         child: Material(
           type: MaterialType.transparency,
-          clipBehavior: Clip.hardEdge,
-          child: Column(
-            children: [
-              for (final person in people.entries)
-                Column(
-                  key: ValueKey(person.key),
-                  children: [
-                    if (isChange || drafts.containsKey(person.key))
-                      _person(context, person.key, person.value),
-                    SizedBox(key: rowKeys?[person.key]),
-                    if (isChange)
-                      _amountField(context, person.key, person.value) ??
-                          const SizedBox.shrink()
-                    else
-                      // 保留每位出席者的動畫位置，切回單人時兩個欄位都能收合。
-                      _CashReveal(
-                        key: ValueKey('meal-payment-field-${person.key}'),
-                        expand: true,
-                        child: _amountField(context, person.key, person.value),
+          child: ListTileTheme.merge(
+            minLeadingWidth: 0,
+            horizontalTitleGap: 0,
+            child: LayoutBuilder(
+              builder: (context, box) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (isChange) _changeChoices(context, box.maxWidth),
+                  for (final person in people.entries)
+                    if (!isChange)
+                      _payerRow(context, box.maxWidth, person.key, person.value)
+                    else if (drafts.containsKey(person.key) &&
+                        drafts.length > 1)
+                      Column(
+                        key: ValueKey(person.key),
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const SizedBox(height: 8),
+                          SizedBox(key: rowKeys?[person.key]),
+                          _CashName(person.key, person.value, role: '拿找零'),
+                          _amountField(context, person.key, person.value)!,
+                        ],
                       ),
-                  ],
-                ),
-            ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -448,8 +540,7 @@ class _CashReveal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.reduceMotionOf(context)) {
+    if (WarmMotion.reduced(context)) {
       return child ?? const SizedBox.shrink();
     }
     return AnimatedSwitcher(

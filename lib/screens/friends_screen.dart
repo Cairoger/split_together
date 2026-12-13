@@ -5,6 +5,8 @@ import '../bank_launcher.dart';
 import '../domain.dart';
 import '../state.dart';
 import '../ui.dart';
+import '../warm_ui.dart';
+import 'avatar_picker.dart';
 import 'group_screens.dart' show editName;
 
 String friendAccountSummary(SavedFriend friend) {
@@ -51,7 +53,7 @@ class FriendsScreen extends StatefulWidget {
   State<FriendsScreen> createState() => _FriendsScreenState();
 }
 
-enum _FriendAction { rename, archive }
+enum _FriendAction { avatar, rename, archive }
 
 class _FriendsScreenState extends State<FriendsScreen> {
   final _search = TextEditingController();
@@ -140,11 +142,16 @@ class _FriendsScreenState extends State<FriendsScreen> {
               Card(
                 child: ListTile(
                   key: ValueKey(friend.id),
+                  leading: TableAvatar(id: friend.id),
                   title: Text(labels[friend.id]!),
                   subtitle: Text(friendAccountSummary(friend)),
                   trailing: PopupMenuButton<_FriendAction>(
                     tooltip: '${labels[friend.id]}的名單選項',
                     itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: _FriendAction.avatar,
+                        child: Text('自訂頭像'),
+                      ),
                       PopupMenuItem(
                         value: _FriendAction.rename,
                         child: Text('重新命名'),
@@ -155,6 +162,11 @@ class _FriendsScreenState extends State<FriendsScreen> {
                       ),
                     ],
                     onSelected: (action) => switch (action) {
+                      _FriendAction.avatar => pickAvatar(
+                        context,
+                        friend.id,
+                        labels[friend.id]!,
+                      ),
                       _FriendAction.rename => _editFriendName(friend),
                       _FriendAction.archive => _archive(
                         friend,
@@ -281,10 +293,22 @@ class _FriendDetailScreenState extends State<FriendDetailScreen> {
       );
     }
     final hasAccount = friend.lastFour != null;
+    final label = c.data.quickMealPeople[friend.id] ?? friend.name;
     return Scaffold(
-      appBar: AppBar(title: Text(friend.name)),
+      appBar: AppBar(title: Text(label)),
       body: PageBody(
         children: [
+          if (!friend.isArchived)
+            Card(
+              child: ListTile(
+                leading: TableAvatar(id: friend.id),
+                title: const Text('自訂頭像'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: busy
+                    ? null
+                    : () => pickAvatar(context, friend.id, label),
+              ),
+            ),
           const SectionTitle('收款帳號'),
           Card(
             child: ListTile(
@@ -386,7 +410,7 @@ class _AccountEditorState extends State<_AccountEditor> {
       child: PageBody(
         children: [
           ListTile(
-            leading: const Icon(Icons.person_outline),
+            leading: TableAvatar(id: widget.friend.id),
             title: Text(widget.friend.name),
             subtitle: Text(friendAccountSummary(widget.friend)),
           ),
@@ -671,6 +695,7 @@ class _MemberSheetState extends State<_MemberSheet> {
                   for (final friend in matches)
                     ListTile(
                       key: ValueKey(friend.id),
+                      leading: TableAvatar(id: friend.id),
                       enabled: !widget.usedFriendIds.contains(friend.id),
                       title: Text(labels[friend.id]!),
                       subtitle: Text(
@@ -689,7 +714,7 @@ class _MemberSheetState extends State<_MemberSheet> {
                 if (choice != null)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.contacts_outlined),
+                    leading: TableAvatar(id: choice.id),
                     title: Text(labels[choice.id]!),
                     subtitle: Text(friendAccountSummary(choice)),
                     trailing: IconButton(

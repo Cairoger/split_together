@@ -44,7 +44,7 @@ void main() {
     expect(themeAt(tester, summary).brightness, Brightness.light);
     expect(
       themeAt(tester, summary).scaffoldBackgroundColor,
-      const Color(0xFFF6F8F7),
+      const Color(0xFFFAF9F3),
     );
 
     await tap(tester, '設定');
