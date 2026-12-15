@@ -62,3 +62,10 @@ local.properties
 # Backend credentials
 service-account.json
 firebase-adminsdk*.json
+
+# Local development notes and agent instructions
+/AGENTS.md
+/docs/PROGRESS.md
+/docs/ui-28-41.md
+/docs/ui-screens.md
+/docs/android-release-signing.md
